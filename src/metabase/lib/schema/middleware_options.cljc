@@ -62,6 +62,16 @@
      "Whether to convert bigint values in results to strings so that they can be parsed losslessly by JavaScript
   clients. Used by `metabase.query-processor.middleware.large-int`; default `false`."}
     [:maybe :boolean]]
+   [:aibi-paging
+    {:optional true
+     :description
+     "AIBI fork: run one page of the result (`{:page 2, :items 100}`) or count its rows (`{:count? true}`), for
+  server-side paging in custom visualizations. Handled by
+  `metabase.query-processor.middleware.aibi-paging`. Not part of the cache key, so callers skip the results cache."}
+    [:maybe [:map
+             [:page   {:optional true} pos-int?]
+             [:items  {:optional true} pos-int?]
+             [:count? {:optional true} :boolean]]]]
    [:ignore-cached-results?
     {:optional true
      :description

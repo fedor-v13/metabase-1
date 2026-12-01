@@ -900,12 +900,14 @@
   [{:keys [card-id]} :- [:map
                          [:card-id [:or ms/PositiveInt ms/NanoIdString]]]
    _query-params
-   {:keys [parameters ignore_cache dashboard_id collection_preview]}
+   {:keys [parameters ignore_cache dashboard_id collection_preview aibi_paging]}
    :- [:map
        [:ignore_cache       {:default false} :boolean]
        [:collection_preview {:optional true} [:maybe :boolean]]
        [:dashboard_id       {:optional true} [:maybe ms/PositiveInt]]
-       [:parameters         {:optional true} [:maybe ::parameters.schema/parameter-values]]]]
+       [:parameters         {:optional true} [:maybe ::parameters.schema/parameter-values]]
+       ;; AIBI fork: one page, or a row count, for server-side paging in custom visualizations.
+       [:aibi_paging        {:optional true} qp.card/AibiPagingBody]]]
   ;; TODO -- we should probably warn if you pass `dashboard_id`, and tell you to use the new
   ;;
   ;;    POST /api/dashboard/:dashboard-id/queries/:card-id/query
@@ -918,7 +920,8 @@
      :ignore-cache ignore_cache
      :dashboard-id dashboard_id
      :context (if collection_preview :collection :question)
-     :middleware   {:process-viz-settings? false})))
+     :middleware   (merge {:process-viz-settings? false}
+                          (qp.card/aibi-paging-middleware aibi_paging)))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

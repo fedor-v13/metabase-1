@@ -119,6 +119,25 @@ export type CustomVisualizationProps<
   ) => void;
 
   onHover: (hoverObject?: HoverObject | null) => void;
+
+  /**
+   * AIBI fork: server-side paging. Present only when the plugin turns on a
+   * `<prefix>.server_pagination` setting and the host can page the card here;
+   * `series` then holds the current page.
+   */
+  pagination?: {
+    /** 1-based. */
+    page: number;
+    pageSize: number;
+    hasMore: boolean;
+    /** Rows in the whole result, once counted. */
+    total: number | null;
+    loading: boolean;
+    error: string | null;
+  };
+
+  /** AIBI fork: fetch another page; it arrives as new `series` and `pagination`. */
+  onRequestPage?: (page: number, pageSize: number) => void;
 };
 
 /**
