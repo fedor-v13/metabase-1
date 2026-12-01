@@ -39,6 +39,7 @@
    [metabase.queries.core :as queries]
    [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.api :as api.dataset]
+   [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.dashboard :as qp.dashboard]
    [metabase.query-processor.middleware.constraints :as qp.constraints]
    [metabase.query-processor.middleware.permissions :as qp.perms]
@@ -1528,13 +1529,17 @@
                                                   [:dashcard-id  ms/PositiveInt]
                                                   [:card-id      ms/PositiveInt]]
    _query-params
-   {:keys [dashboard_load_id], :as body} :- [:map
-                                             [:dashboard_load_id {:optional true} [:maybe ms/NonBlankString]]
-                                             [:parameters        {:optional true} [:maybe ::parameters.schema/parameter-values]]]]
+   {:keys [dashboard_load_id aibi_paging], :as body} :- [:map
+                                                         [:dashboard_load_id {:optional true} [:maybe ms/NonBlankString]]
+                                                         [:parameters        {:optional true} [:maybe ::parameters.schema/parameter-values]]
+                                                         ;; AIBI fork: server-side paging, see `qp.card/AibiPagingBody`.
+                                                         [:aibi_paging       {:optional true} qp.card/AibiPagingBody]]]
   (with-dashboard-load-id dashboard_load_id
     (m/mapply qp.dashboard/process-query-for-dashcard
               (merge
-               body
+               (dissoc body :aibi_paging)
+               (when-let [middleware (qp.card/aibi-paging-middleware aibi_paging)]
+                 {:middleware middleware})
                {:dashboard (api/check-404 (t2/select-one :model/Dashboard dashboard-id))
                 :card      (api/check-404 (t2/select-one :model/Card card-id))
                 :dashcard  (api/check-404 (t2/select-one :model/DashboardCard dashcard-id))}))))

@@ -23,6 +23,7 @@
    [metabase.query-processor.middleware.expand-macros :as expand-macros]
    [metabase.query-processor.middleware.fetch-source-query :as fetch-source-query]
    [metabase.query-processor.middleware.fix-bad-field-id-refs :as fix-bad-field-id-refs]
+   [metabase.query-processor.middleware.aibi-paging :as aibi-paging]
    [metabase.query-processor.middleware.limit :as limit]
    [metabase.query-processor.middleware.measures :as measures]
    [metabase.query-processor.middleware.metrics :as metrics]
@@ -72,6 +73,7 @@
    #'expand-macros/expand-macros
    #'qp.resolve-referenced/resolve-referenced-card-resources
    #'parameters/substitute-parameters
+   #'aibi-paging/apply-aibi-paging
    #'qp.resolve-source-table/resolve-source-tables
    #'qp.auto-bucket-datetimes/auto-bucket-datetimes
    #'reconcile-bucketing/reconcile-breakout-and-order-by-bucketing

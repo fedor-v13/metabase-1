@@ -118,7 +118,11 @@
   [{:keys [token]} :- [:map
                        [:token api.embed.common/EncodedToken]]
    query-params :- api.embed.common/QueryParams]
-  (run-query-for-unsigned-token-async (unsign-and-translate-ids token) :api (api.embed.common/parse-query-params query-params)))
+  ;; AIBI fork: `aibi_page` / `aibi_items` / `aibi_count` page the result for custom visualizations.
+  (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)]
+    (apply run-query-for-unsigned-token-async (unsign-and-translate-ids token) :api
+           (api.embed.common/parse-query-params query-params)
+           (when paging [:middleware paging]))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -215,8 +219,11 @@
                                            [:dashcard-id ms/PositiveInt]
                                            [:card-id ms/PositiveInt]]
    query-params :- api.embed.common/QueryParams]
-  (process-query-for-dashcard-with-signed-token token dashcard-id card-id :api
-                                                (api.embed.common/parse-query-params query-params)))
+  ;; AIBI fork: `aibi_page` / `aibi_items` / `aibi_count` page the result for custom visualizations.
+  (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)]
+    (apply process-query-for-dashcard-with-signed-token token dashcard-id card-id :api
+           (api.embed.common/parse-query-params query-params)
+           (when paging [:middleware paging]))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                        FieldValues, Search, Remappings                                         |

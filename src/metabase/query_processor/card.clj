@@ -338,6 +338,44 @@
     :map-tiles              nil
     context))
 
+;;; AIBI fork: server-side paging for custom visualizations. See
+;;; [[metabase.query-processor.middleware.aibi-paging]].
+
+(def AibiPagingBody
+  "The optional `aibi_paging` body param of the card, dashcard and embed query endpoints: `{page, items}` runs one page
+  of the card's result, `{count: true}` counts its rows."
+  [:maybe [:map
+           [:page  {:optional true} pos-int?]
+           [:items {:optional true} [:and pos-int? [:<= 2000]]]
+           [:count {:optional true} [:maybe :boolean]]]])
+
+(defn aibi-paging-middleware
+  "The `:middleware` options for an `aibi_paging` body param, or `nil` when the request isn't paged."
+  [aibi-paging]
+  (when aibi-paging
+    {:aibi-paging (if (:count aibi-paging)
+                    {:count? true}
+                    {:page  (or (:page aibi-paging) 1)
+                     :items (or (:items aibi-paging) 100)})}))
+
+(defn split-aibi-paging-query-params
+  "The embed query endpoints are GETs whose query string is otherwise all filter values, so paging travels in reserved
+  `aibi_page`, `aibi_items` and `aibi_count` params. Returns `[query-params-without-them middleware-or-nil]`."
+  [query-params]
+  (let [value   (fn [k] (let [v (get query-params k)] (if (sequential? v) (first v) v)))
+        to-int  (fn [k] (some-> (value k) str parse-long))
+        page    (to-int :aibi_page)
+        items   (to-int :aibi_items)
+        count?  (= "true" (some-> (value :aibi_count) str))
+        others  (dissoc query-params :aibi_page :aibi_items :aibi_count)
+        valid?  (fn [n] (or (nil? n) (pos-int? n)))]
+    (when-not (and (valid? page) (valid? items) (or (nil? items) (<= items 2000)))
+      (throw (ex-info (tru "Invalid paging: aibi_page must be a positive integer and aibi_items 1-2000.")
+                      {:status-code 400})))
+    [others
+     (when (or page items count?)
+       (aibi-paging-middleware {:page page, :items items, :count count?}))]))
+
 (mu/defn process-query-for-card
   "Run the query for Card with `parameters` and `constraints`. By default, returns results in a
   `metabase.server.streaming_response.StreamingResponse` (see [[metabase.server.streaming-response]]) that should be
@@ -384,7 +422,11 @@
                         (update :middleware (fn [middleware]
                                               (merge
                                                {:js-int-to-string? true, :ignore-cached-results? ignore-cache}
-                                               middleware))))
+                                               middleware)))
+                        ;; AIBI fork: `:middleware` isn't part of the cache key, so one page (or a row count) must
+                        ;; neither be served from nor saved over the card's cached full result.
+                        (cond-> (get-in middleware [:aibi-paging])
+                          (assoc :cache-strategy {:type :nocache})))
         info        (cond-> {:executed-by            api/*current-user-id*
                              :context                context
                              :card-id                card-id

@@ -36,6 +36,7 @@ import type {
 import { isObject } from "metabase-types/guards";
 import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
+import { useAibiServerPaging } from "./aibi-server-paging";
 import { applyDefaultVisualizationProps } from "./custom-viz-common";
 import { ensureVizApi } from "./custom-viz-globals";
 import {
@@ -529,15 +530,35 @@ function createCustomVizWrapper(
     height,
     series,
     settings,
+    card,
+    dashboard,
+    dashcard,
     onVisualizationClick,
     onHoverChange,
   }: VisualizationProps) {
     const { resolvedColorScheme } = useColorScheme();
+    const { token, uuid } = useEmbeddingEntityContext();
+
+    // AIBI fork: a plugin that turns on `*.server_pagination` gets its rows
+    // one server-side page at a time, plus `pagination` / `onRequestPage`.
+    const paging = useAibiServerPaging({
+      settings: settings as Record<string, unknown>,
+      series,
+      card,
+      dashboard,
+      dashcard,
+      embedToken: token ?? null,
+      publicUuid: uuid ?? null,
+    });
 
     const pluginProps: GenericVizPluginProps = {
       width,
       height,
-      series: series as unknown as GenericVizPluginProps["series"],
+      series: (paging?.series ??
+        series) as unknown as GenericVizPluginProps["series"],
+      ...(paging
+        ? { pagination: paging.pagination, onRequestPage: paging.onRequestPage }
+        : {}),
       settings,
       colorScheme: resolvedColorScheme,
       onClick: onVisualizationClick as unknown as (
