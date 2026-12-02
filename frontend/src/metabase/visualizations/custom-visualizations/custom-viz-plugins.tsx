@@ -537,10 +537,10 @@ function createCustomVizWrapper(
     onHoverChange,
   }: VisualizationProps) {
     const { resolvedColorScheme } = useColorScheme();
-    const { token, uuid } = useEmbeddingEntityContext();
+    const { token, uuid, queryParameters } = useEmbeddingEntityContext();
 
-    // AIBI fork: a plugin that turns on `*.server_pagination` gets its rows
-    // one server-side page at a time, plus `pagination` / `onRequestPage`.
+    // AIBI fork: a plugin with a `*.pagination_mode` setting can get its rows
+    // one server-side page at a time, plus props to page, sort and total them.
     const paging = useAibiServerPaging({
       settings: settings as Record<string, unknown>,
       series,
@@ -549,6 +549,7 @@ function createCustomVizWrapper(
       dashcard,
       embedToken: token ?? null,
       publicUuid: uuid ?? null,
+      questionParameters: queryParameters,
     });
 
     const pluginProps: GenericVizPluginProps = {
@@ -557,7 +558,13 @@ function createCustomVizWrapper(
       series: (paging?.series ??
         series) as unknown as GenericVizPluginProps["series"],
       ...(paging
-        ? { pagination: paging.pagination, onRequestPage: paging.onRequestPage }
+        ? {
+            pagination: paging.pagination,
+            onRequestPage: paging.onRequestPage,
+            onRequestSort: paging.onRequestSort,
+            totals: paging.totals as GenericVizPluginProps["totals"],
+            onRequestTotals: paging.onRequestTotals,
+          }
         : {}),
       settings,
       colorScheme: resolvedColorScheme,

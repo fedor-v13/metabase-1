@@ -220,10 +220,15 @@
    credentials. Public sharing must be enabled."
   [{:keys [uuid]} :- [:map
                       [:uuid ms/UUIDString]]
-   {:keys [parameters]} :- [:map
-                            [:parameters   {:optional true} [:maybe ::parameters.schema/api.parameter-values]]
-                            [:ignore_cache {:optional true} [:maybe ms/BooleanValue]]]]
-  (process-query-for-card-with-public-uuid uuid :api parameters))
+   ;; AIBI fork: `aibi_paging` (JSON) pages the result for custom visualizations, see `qp.card/AibiPagingBody`.
+   {:keys [parameters aibi_paging]} :- [:map
+                                        [:parameters   {:optional true} [:maybe ::parameters.schema/api.parameter-values]]
+                                        [:ignore_cache {:optional true} [:maybe ms/BooleanValue]]
+                                        [:aibi_paging  {:optional true} [:maybe :string]]]]
+  (let [paging (qp.card/aibi-paging-middleware (qp.card/decode-aibi-paging-param aibi_paging))]
+    (apply process-query-for-card-with-public-uuid uuid :api parameters
+           (when paging
+             [:middleware paging]))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -376,19 +381,24 @@
                                           [:uuid        ms/UUIDString]
                                           [:dashcard-id ms/PositiveInt]
                                           [:card-id     ms/PositiveInt]]
-   {:keys [parameters]} :- [:map
-                            [:parameters {:optional true} [:maybe ::parameters.schema/api.parameter-values]]
-                            [:ignore_cache {:optional true} [:maybe ms/BooleanValue]]]]
+   ;; AIBI fork: `aibi_paging` (JSON) pages the result for custom visualizations, see `qp.card/AibiPagingBody`.
+   {:keys [parameters aibi_paging]} :- [:map
+                                        [:parameters   {:optional true} [:maybe ::parameters.schema/api.parameter-values]]
+                                        [:ignore_cache {:optional true} [:maybe ms/BooleanValue]]
+                                        [:aibi_paging  {:optional true} [:maybe :string]]]]
   (public-sharing.validation/check-public-sharing-enabled)
-  (let [card      (api/check-404 (t2/select-one :model/Card :id card-id :archived false))
+  (let [paging    (qp.card/aibi-paging-middleware (qp.card/decode-aibi-paging-param aibi_paging))
+        card      (api/check-404 (t2/select-one :model/Card :id card-id :archived false))
         dashboard (api/check-404 (public-sharing/public-uuid->model :model/Dashboard uuid))
         dashcard  (api/check-404 (t2/select-one :model/DashboardCard :id dashcard-id))]
-    (process-query-for-dashcard
-     :dashboard     dashboard
-     :card          card
-     :dashcard      dashcard
-     :export-format :api
-     :parameters    parameters)))
+    (apply process-query-for-dashcard
+           :dashboard     dashboard
+           :card          card
+           :dashcard      dashcard
+           :export-format :api
+           :parameters    parameters
+           (when paging
+             [:middleware paging]))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

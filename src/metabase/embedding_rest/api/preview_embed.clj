@@ -16,6 +16,7 @@
    [metabase.embedding.jwt :as embed]
    [metabase.embedding.validation :as embedding.validation]
    [metabase.parameters.schema :as parameters.schema]
+   [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.request.core :as request]
    [metabase.tiles.api :as api.tiles]
@@ -53,7 +54,9 @@
   [{:keys [token]} :- [:map
                        [:token api.embed.common/EncodedToken]]
    query-params :- api.embed.common/QueryParams]
-  (let [unsigned-token (check-and-unsign token)
+  ;; AIBI fork: page the preview the way the published embed is, see `qp.card/split-aibi-paging-query-params`.
+  (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)
+        unsigned-token (check-and-unsign token)
         card-id        (embed/get-in-unsigned-token-or-throw unsigned-token [:resource :question])
         card           (api/check-404 (t2/select-one :model/Card card-id))]
     (api.embed.common/process-query-for-card-with-params
@@ -62,7 +65,8 @@
      :token-params     (embed/get-in-unsigned-token-or-throw unsigned-token [:params])
      :embedding-params (embed/get-in-unsigned-token-or-throw unsigned-token [:_embedding_params])
      :constraints      {:max-results max-results}
-     :query-params     (api.embed.common/parse-query-params query-params))))
+     :query-params     (api.embed.common/parse-query-params query-params)
+     :options          (when paging {:middleware paging}))))
 
 (defn- preview-card-for-param-values
   "The Card the parameter value lookups run against. Unlike the metadata endpoints this is the stored Card rather than
@@ -170,7 +174,9 @@
                                            [:dashcard-id ms/PositiveInt]
                                            [:card-id     ms/PositiveInt]]
    query-params :- api.embed.common/QueryParams]
-  (let [unsigned-token   (check-and-unsign token)
+  ;; AIBI fork: page the preview the way the published embed is, see `qp.card/split-aibi-paging-query-params`.
+  (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)
+        unsigned-token   (check-and-unsign token)
         dashboard-id     (embed/get-in-unsigned-token-or-throw unsigned-token [:resource :dashboard])
         dashboard        (api/check-404 (t2/select-one :model/Dashboard dashboard-id))
         dashcard         (api/check-404 (t2/select-one :model/DashboardCard dashcard-id))
@@ -184,7 +190,8 @@
      :card             card
      :embedding-params embedding-params
      :token-params     token-params
-     :query-params     (api.embed.common/parse-query-params query-params))))
+     :query-params     (api.embed.common/parse-query-params query-params)
+     :middleware       paging)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

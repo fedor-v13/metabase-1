@@ -118,7 +118,8 @@
   [{:keys [token]} :- [:map
                        [:token api.embed.common/EncodedToken]]
    query-params :- api.embed.common/QueryParams]
-  ;; AIBI fork: `aibi_page` / `aibi_items` / `aibi_count` page the result for custom visualizations.
+  ;; AIBI fork: `aibi_paging` (JSON), or the older `aibi_page` / `aibi_items` / `aibi_count`, pages the result for custom
+  ;; visualizations.
   (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)]
     (apply run-query-for-unsigned-token-async (unsign-and-translate-ids token) :api
            (api.embed.common/parse-query-params query-params)
@@ -219,7 +220,8 @@
                                            [:dashcard-id ms/PositiveInt]
                                            [:card-id ms/PositiveInt]]
    query-params :- api.embed.common/QueryParams]
-  ;; AIBI fork: `aibi_page` / `aibi_items` / `aibi_count` page the result for custom visualizations.
+  ;; AIBI fork: `aibi_paging` (JSON), or the older `aibi_page` / `aibi_items` / `aibi_count`, pages the result for custom
+  ;; visualizations.
   (let [[query-params paging] (qp.card/split-aibi-paging-query-params query-params)]
     (apply process-query-for-dashcard-with-signed-token token dashcard-id card-id :api
            (api.embed.common/parse-query-params query-params)

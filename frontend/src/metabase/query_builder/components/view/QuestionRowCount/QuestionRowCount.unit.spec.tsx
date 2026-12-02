@@ -15,6 +15,8 @@ import {
 import { createMockQueryBuilderState } from "metabase/redux/store/mocks";
 import { formatNumber } from "metabase/utils/formatting";
 import { checkNotNull } from "metabase/utils/types";
+import visualizations from "metabase/visualizations";
+import type { Visualization } from "metabase/visualizations/types/visualization";
 import * as Lib from "metabase-lib";
 import Question from "metabase-lib/v1/Question";
 import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
@@ -42,6 +44,27 @@ type SetupOpts = {
   isResultDirty?: boolean;
   isReadOnly?: boolean;
 };
+
+const CUSTOM_DISPLAY = "custom:aibi-test";
+
+// A visualization with the settings AIBI plugins have for paging.
+function registerCustomViz(settings: Record<string, unknown>) {
+  visualizations.set(
+    CUSTOM_DISPLAY,
+    Object.assign(() => null, {
+      identifier: CUSTOM_DISPLAY,
+      getUiName: () => "Test",
+      iconName: "table",
+      settings: Object.fromEntries(
+        Object.entries(settings).map(([key, value]) => [
+          key,
+          { getDefault: () => value },
+        ]),
+      ),
+      checkRenderable: () => {},
+    }) as unknown as Visualization,
+  );
+}
 
 function patchQuestion(question: Question) {
   const query = question.query();
@@ -389,6 +412,39 @@ describe("QuestionRowCount", () => {
           expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         });
       });
+    });
+  });
+
+  describe("a custom visualization paging from the database (AIBI fork)", () => {
+    afterEach(() => {
+      visualizations.delete(CUSTOM_DISPLAY);
+    });
+
+    const truncated = () =>
+      createMockDataset({
+        row_count: 10000,
+        data: { rows_truncated: 10000 },
+      });
+
+    it("doesn't say only the first rows are shown", async () => {
+      registerCustomViz({
+        "aibi_test.pagination_mode": "auto",
+        "aibi_test.server_paging_ready": true,
+      });
+      const { rowCount } = await setup({
+        question: createSavedNativeCard({ display: CUSTOM_DISPLAY }),
+        result: truncated(),
+      });
+      expect(rowCount).toHaveTextContent("Paged from the database");
+    });
+
+    it("says so when the visualization only has the first rows", async () => {
+      registerCustomViz({ "aibi_test.pagination_mode": "auto" });
+      const { rowCount } = await setup({
+        question: createSavedNativeCard({ display: CUSTOM_DISPLAY }),
+        result: truncated(),
+      });
+      expect(rowCount).toHaveTextContent("Showing first 10,000 rows");
     });
   });
 });

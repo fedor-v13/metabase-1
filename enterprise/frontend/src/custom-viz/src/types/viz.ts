@@ -121,9 +121,17 @@ export type CustomVisualizationProps<
   onHover: (hoverObject?: HoverObject | null) => void;
 
   /**
-   * AIBI fork: server-side paging. Present only when the plugin turns on a
-   * `<prefix>.server_pagination` setting and the host can page the card here;
-   * `series` then holds the current page.
+   * AIBI fork: server-side paging. Present only when the host pages this result
+   * from the database, as the plugin's `<prefix>.pagination_mode` setting says:
+   *
+   * - `"auto"` (also when the key is there without a value): only a result the
+   *   row limit cut off, and only if `<prefix>.server_paging_ready` is `true`,
+   *   with which a plugin declares that it sorts through `onRequestSort` and
+   *   totals through `onRequestTotals` rather than from the rows it has
+   * - `"server"`, or the older `<prefix>.server_pagination: true`: always
+   * - `"off"`: never
+   *
+   * `<prefix>.page_size` sets the rows per page. `series` holds the current page.
    */
   pagination?: {
     /** 1-based. */
@@ -132,12 +140,56 @@ export type CustomVisualizationProps<
     hasMore: boolean;
     /** Rows in the whole result, once counted. */
     total: number | null;
+    /**
+     * The order the rows on this page are in, as set by `onRequestSort`; empty
+     * for the question's own.
+     */
+    sort: CustomVisualizationSort[];
     loading: boolean;
     error: string | null;
   };
 
   /** AIBI fork: fetch another page; it arrives as new `series` and `pagination`. */
   onRequestPage?: (page: number, pageSize: number) => void;
+
+  /**
+   * AIBI fork: order the whole result, and go to its first page. `null` or `[]`
+   * is the question's own order. Asking for the current order does nothing.
+   */
+  onRequestSort?: (sort: CustomVisualizationSort[] | null) => void;
+
+  /**
+   * AIBI fork: figures over the whole result, for the columns asked for with
+   * `onRequestTotals`; `undefined` until then.
+   */
+  totals?: {
+    /** Rows in the whole result. */
+    rows: number | null;
+    /** By column name (`Column.name`). Empty while loading and after an error. */
+    columns: Record<string, CustomVisualizationColumnTotals>;
+    loading: boolean;
+    error: string | null;
+  };
+
+  /**
+   * AIBI fork: ask for the totals of these columns, by name. One query; an empty
+   * list stops asking. They are fetched again whenever the result changes.
+   */
+  onRequestTotals?: (columnNames: string[]) => void;
+};
+
+/** AIBI fork: an order, by column name (`Column.name`). */
+export type CustomVisualizationSort = { name: string; dir: "asc" | "desc" };
+
+/** AIBI fork: figures of one column over the whole result. */
+export type CustomVisualizationColumnTotals = {
+  /** Rows with a value in the column. */
+  nonNull: number | null;
+  /** `null` for columns that aren't numbers, and where there are no values. */
+  sum: number | null;
+  /** `null` for columns that are neither numbers nor dates. */
+  min: RowValue;
+  max: RowValue;
 };
 
 /**

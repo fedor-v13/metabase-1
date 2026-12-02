@@ -30,8 +30,10 @@
    [metabase.query-processor.util :as qp.util]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
    [metabase.util.performance :refer [mapv select-keys not-empty]]))
 
@@ -342,39 +344,75 @@
 ;;; [[metabase.query-processor.middleware.aibi-paging]].
 
 (def AibiPagingBody
-  "The optional `aibi_paging` body param of the card, dashcard and embed query endpoints: `{page, items}` runs one page
-  of the card's result, `{count: true}` counts its rows."
+  "The optional `aibi_paging` body param of the card, dashcard and embed query endpoints: `{page, items, sort}` runs one
+  page of the card's result, `{count: true}` counts its rows, and `{totals: [{name}]}` adds up whole columns."
   [:maybe [:map
-           [:page  {:optional true} pos-int?]
-           [:items {:optional true} [:and pos-int? [:<= 2000]]]
-           [:count {:optional true} [:maybe :boolean]]]])
+           [:page   {:optional true} [:maybe pos-int?]]
+           [:items  {:optional true} [:maybe [:and pos-int? [:<= 2000]]]]
+           [:sort   {:optional true} [:maybe [:sequential
+                                              {:max 20}
+                                              [:map
+                                               [:name :string]
+                                               [:dir {:optional true} [:maybe [:enum "asc" "desc"]]]]]]]
+           [:count  {:optional true} [:maybe :boolean]]
+           [:totals {:optional true} [:maybe [:sequential {:max 100} [:map [:name :string]]]]]]])
 
 (defn aibi-paging-middleware
   "The `:middleware` options for an `aibi_paging` body param, or `nil` when the request isn't paged."
-  [aibi-paging]
+  [{:keys [page items sort totals], count? :count, :as aibi-paging}]
   (when aibi-paging
-    {:aibi-paging (if (:count aibi-paging)
-                    {:count? true}
-                    {:page  (or (:page aibi-paging) 1)
-                     :items (or (:items aibi-paging) 100)})}))
+    {;; A page or a count must not be recorded as the columns (and fingerprints) of the card itself.
+     :skip-results-metadata? true
+     :aibi-paging            (cond
+                               count?
+                               {:count? true}
+
+                               (some? totals)
+                               {:totals (mapv #(select-keys % [:name]) totals)}
+
+                               :else
+                               (cond-> {:page (or page 1), :items (or items 100)}
+                                 (seq sort)
+                                 (assoc :sort (mapv (fn [{column-name :name, :keys [dir]}]
+                                                      {:name column-name, :dir (keyword (or dir "asc"))})
+                                                    sort))))}))
+
+(defn- invalid-paging-param-error []
+  (ex-info (tru "Invalid paging: aibi_page must be a positive integer, aibi_items 1-2000 and aibi_paging a JSON object.")
+           {:status-code 400}))
+
+(defn decode-aibi-paging-param
+  "Decode and check the `aibi_paging` query param of the GET endpoints: the object POST endpoints take in their body, as
+  a JSON string. Returns `nil` for a missing or blank one, and throws a 400 for an invalid one."
+  [value]
+  (when-not (or (nil? value) (and (string? value) (str/blank? value)))
+    (let [decoded (try
+                    (json/decode+kw value)
+                    (catch Throwable _
+                      ::invalid))]
+      (when-not (and (map? decoded) (mr/validate AibiPagingBody decoded))
+        (throw (invalid-paging-param-error)))
+      decoded)))
 
 (defn split-aibi-paging-query-params
-  "The embed query endpoints are GETs whose query string is otherwise all filter values, so paging travels in reserved
-  `aibi_page`, `aibi_items` and `aibi_count` params. Returns `[query-params-without-them middleware-or-nil]`."
+  "The embed query endpoints are GETs whose query string is otherwise all filter values, so paging travels in one
+  reserved `aibi_paging` param (JSON, see [[AibiPagingBody]]) or in the older `aibi_page`, `aibi_items` and
+  `aibi_count`. Returns `[query-params-without-them middleware-or-nil]`."
   [query-params]
-  (let [value   (fn [k] (let [v (get query-params k)] (if (sequential? v) (first v) v)))
-        to-int  (fn [k] (some-> (value k) str parse-long))
-        page    (to-int :aibi_page)
-        items   (to-int :aibi_items)
-        count?  (= "true" (some-> (value :aibi_count) str))
-        others  (dissoc query-params :aibi_page :aibi_items :aibi_count)
-        valid?  (fn [n] (or (nil? n) (pos-int? n)))]
+  (let [value       (fn [k] (let [v (get query-params k)] (if (sequential? v) (first v) v)))
+        to-int      (fn [k] (some-> (value k) str parse-long))
+        aibi-paging (decode-aibi-paging-param (value :aibi_paging))
+        page        (to-int :aibi_page)
+        items       (to-int :aibi_items)
+        count?      (= "true" (some-> (value :aibi_count) str))
+        others      (dissoc query-params :aibi_paging :aibi_page :aibi_items :aibi_count)
+        valid?      (fn [n] (or (nil? n) (pos-int? n)))]
     (when-not (and (valid? page) (valid? items) (or (nil? items) (<= items 2000)))
-      (throw (ex-info (tru "Invalid paging: aibi_page must be a positive integer and aibi_items 1-2000.")
-                      {:status-code 400})))
+      (throw (invalid-paging-param-error)))
     [others
-     (when (or page items count?)
-       (aibi-paging-middleware {:page page, :items items, :count count?}))]))
+     (cond
+       aibi-paging            (aibi-paging-middleware aibi-paging)
+       (or page items count?) (aibi-paging-middleware {:page page, :items items, :count count?}))]))
 
 (mu/defn process-query-for-card
   "Run the query for Card with `parameters` and `constraints`. By default, returns results in a
