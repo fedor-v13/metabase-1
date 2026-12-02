@@ -1474,9 +1474,16 @@
 ;;    {:order-by [[:asc [:field 1 nil]], [:desc [:field 2 nil]]]}
 ;;
 ;; Field ID is implicit in these clauses
+;;
+;; AIBI fork: `:case` is allowed too. MBQL 5 takes any orderable expression, and paged queries put rows without a value
+;; last with one (see `metabase.query-processor.middleware.aibi-paging`); they still get converted to legacy MBQL on
+;; their way to the driver.
 
-(defclause asc,  field [:ref ::Reference])
-(defclause desc, field [:ref ::Reference])
+(mr/def ::OrderByTarget
+  (one-of aggregation expression field case))
+
+(defclause asc,  field [:ref ::OrderByTarget])
+(defclause desc, field [:ref ::OrderByTarget])
 
 (mr/def ::OrderBy
   "Schema for an `order-by` clause subclause."
