@@ -14,6 +14,11 @@ type EmbeddingEntityContextType = {
   uuid: EntityUuid | null;
   token: EntityToken | null;
   entityType: EmbeddingEntityType | null;
+  /**
+   * AIBI fork: a shared question's filter values, as its query endpoint takes
+   * them in the `parameters` query param. Set by the question pages only.
+   */
+  queryParameters?: string;
 };
 
 export const EmbeddingEntityContext = createContext<EmbeddingEntityContextType>(
@@ -25,8 +30,11 @@ export const EmbeddingEntityContextProvider = ({
   uuid,
   token,
   entityType,
+  queryParameters,
 }: PropsWithChildren<EmbeddingEntityContextType>) => (
-  <EmbeddingEntityContext.Provider value={{ uuid, token, entityType }}>
+  <EmbeddingEntityContext.Provider
+    value={{ uuid, token, entityType, queryParameters }}
+  >
     {children}
   </EmbeddingEntityContext.Provider>
 );

@@ -74,7 +74,9 @@
   [query :- ::lib.schema/query
    path  :- ::lib.walk/path
    stage :- ::lib.schema/stage]
-  (when-not (has-window-function-aggregations? stage)
+  ;; AIBI fork: `:qp/aibi-unordered?`, see `metabase.query-processor.middleware.aibi-paging/without-pointless-order`
+  (when-not (or (:qp/aibi-unordered? stage)
+                (has-window-function-aggregations? stage))
     (when-let [breakouts (not-empty (:breakout stage))]
       (letfn [(updated-stage [query stage-number]
                 (-> (reduce (fn [query breakout]

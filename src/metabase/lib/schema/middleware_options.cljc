@@ -3,6 +3,32 @@
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util.malli.registry :as mr]))
 
+(mr/def ::aibi-paging.direction
+  [:enum {:decode/normalize lib.schema.common/normalize-keyword} :asc :desc])
+
+(mr/def ::aibi-paging
+  "AIBI fork: what the `:aibi-paging` middleware option holds."
+  [:map
+   {:decode/normalize lib.schema.common/normalize-map}
+   [:page   {:optional true} pos-int?]
+   [:items  {:optional true} pos-int?]
+   ;; whole-dataset order of a page
+   [:sort   {:optional true} [:maybe
+                              [:sequential
+                               {:max 20}
+                               [:map
+                                {:decode/normalize lib.schema.common/normalize-map}
+                                [:name :string]
+                                [:dir {:optional true} [:maybe [:ref ::aibi-paging.direction]]]]]]]
+   [:count? {:optional true} :boolean]
+   ;; whole-dataset figures per column
+   [:totals {:optional true} [:maybe
+                              [:sequential
+                               {:max 100}
+                               [:map
+                                {:decode/normalize lib.schema.common/normalize-map}
+                                [:name :string]]]]]])
+
 (mr/def ::middleware-options
   "Additional options that can be used to toggle middleware on or off."
   [:map
@@ -65,13 +91,11 @@
    [:aibi-paging
     {:optional true
      :description
-     "AIBI fork: run one page of the result (`{:page 2, :items 100}`) or count its rows (`{:count? true}`), for
-  server-side paging in custom visualizations. Handled by
-  `metabase.query-processor.middleware.aibi-paging`. Not part of the cache key, so callers skip the results cache."}
-    [:maybe [:map
-             [:page   {:optional true} pos-int?]
-             [:items  {:optional true} pos-int?]
-             [:count? {:optional true} :boolean]]]]
+     "AIBI fork: run one page of the result (`{:page 2, :items 100, :sort [{:name \"TOTAL\", :dir :desc}]}`), count its
+  rows (`{:count? true}`) or add up whole columns (`{:totals [{:name \"TOTAL\"}]}`), for server-side paging in custom
+  visualizations. Handled by `metabase.query-processor.middleware.aibi-paging`. Not part of the cache key, so callers
+  skip the results cache."}
+    [:maybe [:ref ::aibi-paging]]]
    [:ignore-cached-results?
     {:optional true
      :description

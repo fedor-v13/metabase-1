@@ -18,14 +18,21 @@ import {
   getFirstQueryResult,
   getIsResultDirty,
   getQuestion,
+  getVisualizationSettings,
 } from "metabase/query_builder/selectors";
 import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { Box, Popover, UnstyledButton } from "metabase/ui";
+import visualizations from "metabase/visualizations";
+import {
+  isAibiServerPaged,
+  useIsAibiUnpaged,
+} from "metabase/visualizations/custom-visualizations/aibi-server-paging";
 import type { Limit } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
 import type { Dataset } from "metabase-types/api";
+import { isCustomVizDisplay } from "metabase-types/guards/visualization";
 
 import QuestionRowCountS from "./QuestionRowCount.module.css";
 
@@ -39,6 +46,8 @@ interface StateProps {
   question: Question;
   result: Dataset | null;
   isResultDirty: boolean;
+  /** AIBI fork: the visualization reaches past the rows that were fetched. */
+  isPagedFromDatabase: boolean;
 }
 
 interface DispatchProps {
@@ -50,12 +59,26 @@ type QuestionRowCountProps = OwnProps & StateProps & DispatchProps;
 function mapStateToProps(state: State) {
   // Not expected to render before question is loaded
   const question = getQuestion(state) as Question;
+  const result = getFirstQueryResult(state);
 
   return {
     question,
-    result: getFirstQueryResult(state),
+    result,
     isResultDirty: getIsResultDirty(state),
+    isPagedFromDatabase:
+      isTruncated(result) &&
+      isCustomVizDisplay(question?.display()) &&
+      // computing the settings needs the plugin to have loaded
+      visualizations.has(question.display()) &&
+      isAibiServerPaged(
+        getVisualizationSettings(state),
+        result?.data?.rows_truncated,
+      ),
   };
+}
+
+function isTruncated(result: Dataset | null) {
+  return Boolean(result?.data?.rows_truncated);
 }
 
 const mapDispatchToProps = {
@@ -66,9 +89,11 @@ function QuestionRowCountInner({
   question,
   result,
   isResultDirty,
+  isPagedFromDatabase,
   className,
   onChangeLimit,
 }: QuestionRowCountProps) {
+  const isUnpaged = useIsAibiUnpaged(result?.started_at);
   const [opened, { close, toggle }] = useDisclosure(false);
   const databaseId = question.databaseId();
   const { isLoading: loading } = useGetDatabaseQuery(
@@ -81,6 +106,11 @@ function QuestionRowCountInner({
     if (result == null) {
       return "";
     }
+    if (isPagedFromDatabase && !isUnpaged && !isResultDirty) {
+      // The fetched rows are only the start of what the visualization shows;
+      // its own pager says how many there are.
+      return t`Paged from the database`;
+    }
     if (isNative) {
       return isResultDirty
         ? ""
@@ -89,7 +119,16 @@ function QuestionRowCountInner({
     return isResultDirty
       ? getLimitMessage(question, result, formatNumber, hardRowLimit)
       : getRowCountMessage(result, formatNumber, hardRowLimit);
-  }, [question, result, isResultDirty, isNative, formatNumber, hardRowLimit]);
+  }, [
+    question,
+    result,
+    isResultDirty,
+    isPagedFromDatabase,
+    isUnpaged,
+    isNative,
+    formatNumber,
+    hardRowLimit,
+  ]);
 
   const handleLimitChange = (limit: number | null) => {
     onChangeLimit(limit !== null && limit > 0 ? limit : null);

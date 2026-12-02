@@ -382,6 +382,80 @@
              (sql.qp/apply-top-level-clause :sqlserver :page {}
                                             {:page {:page 3 :items 200}}))))))
 
+;;; AIBI fork: server-side paging, see [[metabase.query-processor.middleware.aibi-paging]]
+
+(defn- aibi-run [query paging]
+  (mt/rows (qp/process-query (assoc query :middleware {:aibi-paging paging}))))
+
+(deftest ^:parallel aibi-paging-no-top-test
+  (mt/test-driver :sqlserver
+    (testing "counts and totals aren't capped by the TOP a subselect with an ORDER BY gets"
+      (doseq [query  [(mt/mbql-query venues {:order-by [[:asc $name]]})
+                      ;; implicitly ordered by its breakout
+                      (mt/mbql-query venues {:aggregation [[:count]], :breakout [$price]})]
+              paging [{:count? true} {:totals []}]]
+        (let [sql (:query (qp.compile/compile (assoc query :middleware {:aibi-paging paging})))]
+          (is (not (str/includes? sql "1048575")))
+          (is (not (str/includes? sql "ORDER BY"))))))
+    (testing "a question's own limit stays"
+      (is (= [[10]]
+             (aibi-run (mt/mbql-query venues {:order-by [[:asc $name]], :limit 10}) {:count? true}))))))
+
+(deftest ^:parallel aibi-paging-sort-test
+  (mt/test-driver :sqlserver
+    (testing "pages of every kind of question, in order and without repeats"
+      (doseq [query [(mt/mbql-query venues {:fields [$id $price]})
+                     (mt/mbql-query venues {:fields [$id $price], :order-by [[:asc $id]], :limit 100})
+                     (mt/native-query {:query "SELECT id, price FROM venues"})]]
+        (let [rows (mapcat #(aibi-run query {:page % :items 25, :sort [{:name "price", :dir :desc}]})
+                           (range 1 5))]
+          (is (= 100 (count rows) (count (set rows))))
+          (is (apply >= (map second rows))))))
+    (testing "an aggregated question"
+      (is (= [[2 59] [1 22] [3 13] [4 6]]
+             (aibi-run (mt/mbql-query venues {:aggregation [[:count]], :breakout [$price]})
+                       {:page 1, :items 10, :sort [{:name "count", :dir :desc}]}))))
+    (testing "nulls last both ways"
+      (let [query (mt/native-query {:query "SELECT 1 AS n UNION ALL SELECT 2 UNION ALL SELECT NULL"})]
+        (is (= [[1] [2] [nil]] (aibi-run query {:page 1, :items 10, :sort [{:name "n", :dir :asc}]})))
+        (is (= [[2] [1] [nil]] (aibi-run query {:page 1, :items 10, :sort [{:name "n", :dir :desc}]})))))))
+
+(deftest ^:parallel aibi-paging-types-test
+  (mt/test-driver :sqlserver
+    (let [query (mt/native-query {:query (str "SELECT 1 AS n, CAST('a' AS text) AS t, CAST('<a/>' AS xml) AS x"
+                                              " UNION ALL SELECT 1, CAST('b' AS text), NULL")})]
+      (testing "types that can't be ordered aren't used to break ties"
+        (is (= 2 (count (aibi-run query {:page 1, :items 10, :sort [{:name "n", :dir :asc}]})))))
+      (testing "they can be counted"
+        (is (= [2 2 2 1]
+               (let [[rows n-count _sum _min _max t-count x-count]
+                     (first (aibi-run query {:totals [{:name "n"} {:name "t"} {:name "x"}]}))]
+                 [rows n-count t-count x-count])))))))
+
+(deftest ^:parallel aibi-paging-sum-overflow-test
+  (mt/test-driver :sqlserver
+    (testing "a sum of INTs that doesn't fit an INT"
+      (is (== 4294967294
+              (second (rest (first (aibi-run (mt/native-query
+                                              {:query (str "SELECT 2147483647 AS n"
+                                                           " UNION ALL SELECT 2147483647")})
+                                             {:totals [{:name "n"}]})))))))))
+
+(deftest ^:parallel aibi-paging-unsupported-sql-test
+  (mt/test-driver :sqlserver
+    (testing "T-SQL that isn't valid in a derived table"
+      (doseq [sql    ["SELECT id FROM venues ORDER BY id"
+                      "WITH v AS (SELECT id FROM venues) SELECT id FROM v"
+                      "SELECT id, id FROM venues"
+                      "SELECT COUNT(*) FROM venues"
+                      "EXEC sp_who"]
+              paging [{:page 1, :items 5} {:count? true}]]
+        (testing (pr-str sql paging)
+          (is (=? {:status :failed, :error_type :aibi-paging-unsupported}
+                  (qp/process-query
+                   (qp/userland-query
+                    (assoc (mt/native-query {:query sql}) :middleware {:aibi-paging paging}))))))))))
+
 (deftest ^:parallel locale-bucketing-test
   (mt/test-driver :sqlserver
     (testing (str "Make sure datetime bucketing functions work properly with languages that format dates like "

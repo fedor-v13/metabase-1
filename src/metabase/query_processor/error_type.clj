@@ -83,6 +83,11 @@
   :parent invalid-query
   :show-in-embeds? true)
 
+(deferror aibi-paging-unsupported
+  "AIBI fork: a native query can't be paged from the database, because its SQL doesn't run in a subselect. The usual,
+  unpaged result still works. See `metabase.query-processor.middleware.aibi-paging`."
+  :parent invalid-query)
+
 (deferror disabled-feature
   "The query is using a feature that is disabled globally."
   :parent invalid-query

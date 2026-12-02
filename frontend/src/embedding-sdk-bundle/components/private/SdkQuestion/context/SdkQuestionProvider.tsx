@@ -19,6 +19,7 @@ import { useSdkControlledSqlParameters } from "embedding-sdk-bundle/hooks/privat
 import { useSetupContentTranslations } from "embedding-sdk-bundle/hooks/private/use-setup-content-translations";
 import { useWarnConflictingParameterProps } from "embedding-sdk-bundle/hooks/private/use-warn-conflicting-parameter-props";
 import { getEffectiveParameterValues } from "embedding-sdk-bundle/lib/controlled-parameters";
+import { getGuestEmbedFilteredParameters } from "embedding-sdk-bundle/lib/get-guest-embed-filtered-parameters";
 import { useSdkDispatch, useSdkSelector } from "embedding-sdk-bundle/store";
 import {
   clearGuestToken,
@@ -296,6 +297,17 @@ export const SdkQuestionProvider = ({
     ],
   );
 
+  // AIBI fork: a guest embed's filter values, for server-side paging.
+  const queryParameters = useMemo(
+    () =>
+      isGuestEmbed && question
+        ? JSON.stringify(
+            getGuestEmbedFilteredParameters(question, parameterValues),
+          )
+        : undefined,
+    [isGuestEmbed, question, parameterValues],
+  );
+
   const query = question?.query();
   const lastVisibleStageIndex = useMemo(
     () => getLastVisibleStageIndex(query),
@@ -390,7 +402,12 @@ export const SdkQuestionProvider = ({
 
   return (
     <SdkQuestionContext.Provider value={questionContext}>
-      <EmbeddingEntityContextProvider uuid={null} token={token} entityType="card">
+      <EmbeddingEntityContextProvider
+        uuid={null}
+        token={token}
+        entityType="card"
+        queryParameters={queryParameters}
+      >
         <QuestionAlertModalProvider>
           <EmbeddingDataPickerContextProvider
             dataPicker={dataPicker}

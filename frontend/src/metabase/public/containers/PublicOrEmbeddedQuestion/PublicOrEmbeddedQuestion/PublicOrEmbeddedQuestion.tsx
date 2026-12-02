@@ -47,6 +47,8 @@ export const PublicOrEmbeddedQuestion = ({
 
   const [card, setCard] = useState<Card | null>(null);
   const [result, setResult] = useState<Dataset | null>(null);
+  // AIBI fork: the `parameters` of the last run, for server-side paging.
+  const [queryParameters, setQueryParameters] = useState<string>();
   const [parameterValues, setParameterValues] = useState<ParameterValuesMap>(
     {},
   );
@@ -138,15 +140,17 @@ export const PublicOrEmbeddedQuestion = ({
       let resultPromise: Promise<Dataset>;
       if (token) {
         // embeds apply parameter values server-side
+        const embedParameters = JSON.stringify(
+          getParameterValuesBySlug(parameters, parameterValues),
+        );
+        setQueryParameters(embedParameters);
         resultPromise = runQuery(
           embedApi.endpoints.getEmbedCardQuery,
           card,
           metadataRef.current,
           {
             token,
-            parameters: JSON.stringify(
-              getParameterValuesBySlug(parameters, parameterValues),
-            ),
+            parameters: embedParameters,
           },
         );
       } else if (uuid) {
@@ -158,13 +162,15 @@ export const PublicOrEmbeddedQuestion = ({
           [],
           { sparse: true },
         );
+        const publicParameters = JSON.stringify(datasetQuery.parameters);
+        setQueryParameters(publicParameters);
         resultPromise = runQuery(
           publicApi.endpoints.getPublicCardQuery,
           card,
           metadataRef.current,
           {
             uuid,
-            parameters: JSON.stringify(datasetQuery.parameters),
+            parameters: publicParameters,
           },
         );
       } else {
@@ -209,7 +215,12 @@ export const PublicOrEmbeddedQuestion = ({
       locale={canWhitelabel ? locale : undefined}
       shouldWaitForLocale
     >
-      <EmbeddingEntityContextProvider uuid={uuid} token={token} entityType="card">
+      <EmbeddingEntityContextProvider
+        uuid={uuid}
+        token={token}
+        entityType="card"
+        queryParameters={queryParameters}
+      >
         <PublicOrEmbeddedQuestionView
           initialized={initialized}
           card={card}

@@ -13,6 +13,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.debug :as qp.debug]
    [metabase.query-processor.execute :as qp.execute]
+   [metabase.query-processor.middleware.aibi-paging :as aibi-paging]
    [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.query-processor.middleware.process-userland-query :as qp.process-userland-query]
@@ -40,7 +41,8 @@
   ;; down any post-processing these around middlewares might do happens in reversed order.
   ;;
   ;; ↓↓↓ POST-PROCESSING ↓↓↓ happens from TOP TO BOTTOM
-  [#'qp.middleware.enterprise/handle-audit-app-internal-queries-middleware
+  [#'aibi-paging/wrap-unpageable-sql-errors ; AIBI fork
+   #'qp.middleware.enterprise/handle-audit-app-internal-queries-middleware
    #'qp.process-userland-query/process-userland-query-middleware
    ;; userland queries only: catch Exceptions and return a special error response
    #'qp.catch-exceptions/catch-exceptions])
@@ -116,8 +118,10 @@
 
   An allowlist rather than a blocklist, because the cost of the two mistakes is not symmetric: forgetting to allow an
   option breaks a feature visibly, while forgetting to block one silently hands out whatever that option controls.
-  These two are what the frontend and the embedding SDK actually send."
-  #{:js-int-to-string? :ignore-cached-results?})
+  These two are what the frontend and the embedding SDK actually send.
+
+  AIBI fork: plus `:aibi-paging`, which only narrows a query the caller may run anyway, for paging unsaved questions."
+  #{:js-int-to-string? :ignore-cached-results? :aibi-paging})
 
 (mu/defn userland-query-with-default-constraints :- ::qp.schema/any-query
   "Add middleware options and `:info` to a `query` so it is ran as a 'userland' query. QP behavior changes are the same
