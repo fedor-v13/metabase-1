@@ -327,7 +327,7 @@
                             :seen  (conj seen pos)}
                      ;; an order by something that isn't a column
                      :else {:query (lib/order-by query -1 clause nil), :seen seen}))
-                 {:query (lib/remove-all-order-bys query -1), :seen #{}}
+                 {:query (lib/update-query-stage query -1 dissoc :order-by), :seen #{}}
                  ordering))))))
 
 (defn- with-sort
