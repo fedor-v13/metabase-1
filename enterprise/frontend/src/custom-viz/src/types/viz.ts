@@ -131,6 +131,9 @@ export type CustomVisualizationProps<
    * - `"server"`, or the older `<prefix>.server_pagination: true`: always
    * - `"off"`: never
    *
+   * If the first page can't be fetched (SQL that doesn't run in a subquery, for
+   * one), these props go away again and `series` is the usual, cut off result.
+   *
    * `<prefix>.page_size` sets the rows per page. `series` holds the current page.
    */
   pagination?: {
@@ -153,7 +156,7 @@ export type CustomVisualizationProps<
   onRequestPage?: (page: number, pageSize: number) => void;
 
   /**
-   * AIBI fork: order the whole result, and go to its first page. `null` or `[]`
+   * AIBI fork: order the whole result, rows without a value last, and go to its first page. `null` or `[]`
    * is the question's own order. Asking for the current order does nothing.
    */
   onRequestSort?: (sort: CustomVisualizationSort[] | null) => void;

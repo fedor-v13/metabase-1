@@ -16,6 +16,7 @@ import {
   copyAibiSort,
   isAibiServerPaged,
   mergeAibiRemappings,
+  readAibiError,
   readAibiPagingSettings,
   readAibiResponse,
   readAibiTotals,
@@ -339,10 +340,7 @@ describe("buildAibiPageRequest", () => {
       ).body;
     expect(build({ page: 1, items: 100 })).toEqual({
       database: 1,
-      middleware: {
-        "skip-results-metadata?": true,
-        "aibi-paging": { page: 1, items: 100 },
-      },
+      middleware: { "aibi-paging": { page: 1, items: 100 } },
     });
     expect(build({ count: true })).toMatchObject({
       middleware: { "aibi-paging": { "count?": true } },
@@ -359,6 +357,26 @@ describe("readAibiResponse", () => {
     });
     expect(readAibiResponse({ status: "failed", error: "boom" })).toEqual({
       error: "boom",
+      unsupported: false,
+    });
+  });
+
+  it("knows SQL that can't be paged, in a response or an HTTP error", () => {
+    const body = {
+      status: "failed",
+      error: "no subquery",
+      error_type: "aibi-paging-unsupported",
+    };
+    const failure = { error: "no subquery", unsupported: true };
+    expect(readAibiResponse(body)).toEqual(failure);
+    expect(readAibiError({ status: 400, data: body })).toEqual(failure);
+    expect(readAibiError({ status: 500, data: "down" })).toEqual({
+      error: "down",
+      unsupported: false,
+    });
+    expect(readAibiError(new Error("offline"))).toEqual({
+      error: "offline",
+      unsupported: false,
     });
   });
 });

@@ -15,7 +15,11 @@
  *
  * `<prefix>.server_pagination: true`, from before the modes, means "server".
  *
- * The plugin then gets these extra props (see `custom-viz`'s `viz.ts`):
+ * A result whose first page can't be fetched, as with SQL that doesn't run in a
+ * subquery (`aibi-paging-unsupported`), isn't paged: the plugin gets the usual
+ * result, cut off and with its notice, and no totals.
+ *
+ * The plugin otherwise gets these extra props (see `custom-viz`'s `viz.ts`):
  *
  *   pagination:      { page, pageSize, hasMore, total, sort, loading, error }
  *   onRequestPage:   (page, pageSize) => void
@@ -33,7 +37,14 @@
  * - in a static or guest embed: the embed dashcard or card endpoint
  * - in a public link: the public dashcard or card endpoint
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { api } from "metabase/api/client";
 import { useSelector } from "metabase/redux";
@@ -352,7 +363,6 @@ export function buildAibiPageRequest(
           ...(context.datasetQuery as Record<string, unknown>),
           ...(context.parameters ? { parameters: context.parameters } : {}),
           middleware: {
-            "skip-results-metadata?": true,
             "aibi-paging": "count" in request ? { "count?": true } : paging,
           },
         },
@@ -385,13 +395,22 @@ type AibiResult = { rows: RowValue[][]; cols: DatasetColumn[] };
 type DatasetResponse = {
   status?: string;
   error?: unknown;
+  error_type?: string;
   data?: { rows?: RowValue[][]; cols?: DatasetColumn[] };
 };
 
+export type AibiFailure = {
+  error: string;
+  /** This result can't be paged at all, as its SQL doesn't run in a subquery. */
+  unsupported: boolean;
+};
+
+const isUnsupported = (body: unknown) =>
+  (body as DatasetResponse | null | undefined)?.error_type ===
+  "aibi-paging-unsupported";
+
 /** The rows of a query response, or an error message for a failed one. */
-export function readAibiResponse(
-  response: unknown,
-): AibiResult | { error: string } {
+export function readAibiResponse(response: unknown): AibiResult | AibiFailure {
   const dataset = (response ?? {}) as DatasetResponse;
   if (dataset.status === "failed" || dataset.error) {
     const error = dataset.error;
@@ -401,12 +420,13 @@ export function readAibiResponse(
           ? error
           : ((error as { message?: string } | undefined)?.message ??
             "The query failed"),
+      unsupported: isUnsupported(dataset),
     };
   }
   const rows = dataset.data?.rows;
   return Array.isArray(rows)
     ? { rows, cols: dataset.data?.cols ?? [] }
-    : { error: "No rows in the response" };
+    : { error: "No rows in the response", unsupported: false };
 }
 
 /**
@@ -545,25 +565,64 @@ export function aibiHasMore(
   return total !== null ? page * pageSize < total : rowsOnPage >= pageSize;
 }
 
-function errorMessage(error: unknown): string {
+/** What went wrong with a request that was refused (an HTTP error). */
+export function readAibiError(error: unknown): AibiFailure {
   const data = (error as { data?: unknown } | null)?.data;
   if (typeof data === "string") {
-    return data;
+    return { error: data, unsupported: false };
   }
-  const message =
-    (data as { message?: string } | undefined)?.message ??
-    (error as { message?: string } | undefined)?.message;
-  return message ?? "Couldn't load that page";
+  const { message, error: dataError } = (data ?? {}) as {
+    message?: string;
+    error?: unknown;
+  };
+  return {
+    error:
+      message ??
+      (typeof dataError === "string" ? dataError : undefined) ??
+      (error as { message?: string } | null)?.message ??
+      "Couldn't load that page",
+    unsupported: isUnsupported(data),
+  };
 }
 
 async function runAibiRequest(
   context: AibiPagingContext,
   request: AibiPageRequest,
   signal: AbortSignal,
-) {
+): Promise<AibiResult | AibiFailure> {
   const { method, url, body, params } = buildAibiPageRequest(context, request);
-  const response = await api.request({ method, url, body, params, signal });
-  return readAibiResponse(response);
+  try {
+    return readAibiResponse(
+      await api.request({ method, url, body, params, signal }),
+    );
+  } catch (error) {
+    return readAibiError(error);
+  }
+}
+
+// Results that turned out not to be pageable, by when they were run, so that
+// the row count under the question knows too.
+const unpagedRuns = new Set<string>();
+const unpagedListeners = new Set<() => void>();
+
+function markAibiUnpaged(startedAt: string) {
+  unpagedRuns.add(startedAt);
+  unpagedListeners.forEach((listener) => listener());
+}
+
+const subscribeToUnpaged = (listener: () => void) => {
+  unpagedListeners.add(listener);
+  return () => {
+    unpagedListeners.delete(listener);
+  };
+};
+
+/** Whether paging the result that was run at `startedAt` has failed. */
+export function useIsAibiUnpaged(startedAt: string | null | undefined) {
+  return useSyncExternalStore(
+    subscribeToUnpaged,
+    () => startedAt != null && unpagedRuns.has(startedAt),
+  );
 }
 
 type PagingState = {
@@ -678,7 +737,20 @@ export function useAibiServerPaging({
     ? JSON.stringify([context, first?.started_at ?? null, pageSize])
     : null;
 
+  // The result that can't be paged, if this one turns out to be one.
+  const [unpagedKey, setUnpagedKey] = useState<string | null>(null);
+  const startedAt = first?.started_at;
+  const giveUp = useCallback(() => {
+    setUnpagedKey(resetKey);
+    if (startedAt) {
+      markAibiUnpaged(startedAt);
+    }
+  }, [resetKey, startedAt]);
+  const giveUpRef = useRef(giveUp);
+  giveUpRef.current = giveUp;
+
   const [state, setState] = useState<PagingState>(INITIAL_STATE);
+  const hasPageRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -699,19 +771,29 @@ export function useAibiServerPaging({
     const controller = new AbortController();
     controllerRef.current = controller;
     const sort = sortRef.current;
-    const fail = (error: string) =>
-      setState((previous) => ({ ...previous, loading: false, error }));
     setState((previous) => ({ ...previous, loading: true, error: null }));
     runAibiRequest(current, { page, items, sort }, controller.signal).then(
       (result) => {
         if (controller.signal.aborted) {
           return;
         }
-        if ("error" in result) {
-          fail(result.error);
-        } else if (!alignAibiRows(result, colsRef.current)) {
-          fail(CHANGED_COLUMNS_ERROR);
-        } else {
+        const failure =
+          "error" in result
+            ? result
+            : alignAibiRows(result, colsRef.current)
+              ? null
+              : { error: CHANGED_COLUMNS_ERROR, unsupported: false };
+        if (failure) {
+          if (failure.unsupported || !hasPageRef.current) {
+            giveUpRef.current();
+          }
+          setState((previous) => ({
+            ...previous,
+            loading: false,
+            error: failure.error,
+          }));
+        } else if (!("error" in result)) {
+          hasPageRef.current = true;
           setState((previous) => ({
             ...previous,
             page,
@@ -719,11 +801,6 @@ export function useAibiServerPaging({
             sort,
             loading: false,
           }));
-        }
-      },
-      (error) => {
-        if (!controller.signal.aborted) {
-          fail(errorMessage(error));
         }
       },
     );
@@ -734,6 +811,7 @@ export function useAibiServerPaging({
       return;
     }
     sortRef.current = copyAibiSort(sortRef.current, colsRef.current);
+    hasPageRef.current = false;
     setState(INITIAL_STATE);
     loadPage(1, pageSize);
 
@@ -744,6 +822,7 @@ export function useAibiServerPaging({
       countController.signal,
     ).then(
       (result) => {
+        // The pager works without a total; it just can't show "of N".
         if (countController.signal.aborted || "error" in result) {
           return;
         }
@@ -752,8 +831,6 @@ export function useAibiServerPaging({
           setState((previous) => ({ ...previous, total }));
         }
       },
-      // The pager works without a total; it just can't show "of N".
-      () => {},
     );
     return () => {
       countController.abort();
@@ -765,6 +842,7 @@ export function useAibiServerPaging({
     resetKey,
     contextRef,
     colsRef,
+    giveUpRef,
   );
 
   const onRequestPage = useCallback(
@@ -815,7 +893,7 @@ export function useAibiServerPaging({
     ] as Series;
   }, [series, first, state.result, pageSize]);
 
-  if (!context || !first?.data) {
+  if (!context || !first?.data || unpagedKey === resetKey) {
     return null;
   }
   const rowsOnPage = pagedSeries[0].data.rows.length;
@@ -853,6 +931,7 @@ function useAibiTotals(
   resetKey: string | null,
   contextRef: { current: AibiPagingContext | null },
   colsRef: { current: { name: string }[] },
+  giveUpRef: { current: () => void },
 ): {
   totals: AibiTotals | undefined;
   onRequestTotals: (columnNames: string[]) => void;
@@ -886,6 +965,9 @@ function useAibiTotals(
         if (controller.signal.aborted) {
           return;
         }
+        if ("error" in result && result.unsupported) {
+          giveUpRef.current();
+        }
         setTotals(
           "error" in result
             ? { ...EMPTY_TOTALS, loading: false, error: result.error }
@@ -896,18 +978,9 @@ function useAibiTotals(
               },
         );
       },
-      (error) => {
-        if (!controller.signal.aborted) {
-          setTotals({
-            ...EMPTY_TOTALS,
-            loading: false,
-            error: errorMessage(error),
-          });
-        }
-      },
     );
     return () => controller.abort();
-  }, [resetKey, namesKey, contextRef, colsRef]);
+  }, [resetKey, namesKey, contextRef, colsRef, giveUpRef]);
 
   return { totals, onRequestTotals };
 }

@@ -73,7 +73,8 @@
   (testing "a sort goes on the question's own stage, with the primary key as tie-breaker"
     (let [query (paged (venues-query) {:page 1, :items 10, :sort [{:name "PRICE", :dir :desc}]})]
       (is (= 1 (count (:stages query))))
-      (is (=? [[:desc {} [:field {} (meta/id :venues :price)]]
+      (is (=? [[:asc {} [:case {} [[[:is-null {} [:field {} (meta/id :venues :price)]] 1]] 0]]
+               [:desc {} [:field {} (meta/id :venues :price)]]
                [:asc {} [:field {} (meta/id :venues :id)]]]
               (lib/order-bys query -1)))))
   (testing "the question's own order comes after it, without repeating a column"
@@ -81,12 +82,13 @@
                     (lib/order-by (meta/field-metadata :venues :name) :desc)
                     (lib/order-by (meta/field-metadata :venues :price) :asc)
                     (paged {:page 1, :items 10, :sort [{:name "PRICE", :dir :desc}]}))]
-      (is (=? [[:desc {} [:field {} (meta/id :venues :price)]]
+      (is (=? [[:asc {} [:case {} some? some?]]
+               [:desc {} [:field {} (meta/id :venues :price)]]
                [:desc {} [:field {} (meta/id :venues :name)]]
                [:asc {} [:field {} (meta/id :venues :id)]]]
               (lib/order-bys query -1)))))
   (testing "the direction defaults to ascending"
-    (is (=? [[:asc {} [:field {} (meta/id :venues :price)]] [:asc {} some?]]
+    (is (=? [[:asc {} [:case {} some? some?]] [:asc {} [:field {} (meta/id :venues :price)]] [:asc {} some?]]
             (lib/order-bys (paged (venues-query) {:page 1, :items 10, :sort [{:name "PRICE"}]}) -1)))))
 
 (deftest ^:parallel sort-aggregated-test
@@ -95,9 +97,10 @@
                     (lib/aggregate (lib/count))
                     (lib/breakout (meta/field-metadata :venues :price))
                     (paged {:page 1, :items 10, :sort [{:name "count", :dir :desc}]}))]
-      (is (= 1 (count (:stages query))))
-      (is (=? [[:desc {} [:aggregation {} string?]]
-               [:asc {} [:field {} (meta/id :venues :price)]]]
+      (is (= 2 (count (:stages query))))
+      (is (=? [[:asc {} [:case {} some? some?]]
+               [:desc {} [:field {} "count"]]
+               [:asc {} [:field {} "PRICE"]]]
               (lib/order-bys query -1))))))
 
 (deftest ^:parallel sort-on-own-stage-test
@@ -108,7 +111,8 @@
       (is (= 2 (count (:stages query))))
       (is (= 30 (lib/current-limit query 0)))
       (is (nil? (lib/order-bys query 0)))
-      (is (=? [[:desc {} [:field {} "PRICE"]]
+      (is (=? [[:asc {} [:case {} [[[:is-null {} [:field {} "PRICE"]] 1]] 0]]
+               [:desc {} [:field {} "PRICE"]]
                [:asc {} [:field {} "ID"]]]
               (lib/order-bys query -1)))))
   (testing "without a primary key, the other returned columns break ties"
@@ -117,7 +121,8 @@
                                       (meta/field-metadata :venues :price)])
                     (lib/limit 30)
                     (paged {:page 1, :items 10, :sort [{:name "PRICE", :dir :desc}]}))]
-      (is (=? [[:desc {} [:field {} "PRICE"]]
+      (is (=? [[:asc {} [:case {} some? some?]]
+               [:desc {} [:field {} "PRICE"]]
                [:asc {} [:field {} "NAME"]]]
               (lib/order-bys query -1))))))
 
@@ -127,7 +132,7 @@
       (is (= 2 (count (:stages query))))
       (is (=? [[:count {:name "aibi_rows"}]
                [:count {:name "aibi_0_nonNull"} [:field {} "PRICE"]]
-               [:sum {:name "aibi_0_sum"} [:field {} "PRICE"]]
+               [:sum {:name "aibi_0_sum"} [:* {} [:field {} "PRICE"] 1.0]]
                [:min {:name "aibi_0_min"} [:field {} "PRICE"]]
                [:max {:name "aibi_0_max"} [:field {} "PRICE"]]
                [:count {:name "aibi_1_nonNull"} [:field {} "NAME"]]]
@@ -135,6 +140,21 @@
   (testing "no columns is just the rows"
     (is (=? [[:count {:name "aibi_rows"}]]
             (lib/aggregations (paged (venues-query) {:totals []}) -1)))))
+
+(deftest ^:parallel inner-order-test
+  (let [ordered (lib/order-by (venues-query) (meta/field-metadata :venues :name) :desc)
+        forms   [{:count? true} {:totals [{:name "PRICE"}]}]]
+    (testing "a count or totals doesn't order what it counts: SQL Server would cap it"
+      (doseq [form forms]
+        (is (nil? (lib/order-bys (paged ordered form) 0)))
+        (is (:qp/aibi-unordered? (lib/query-stage (paged ordered form) 0)))))
+    (testing "with a limit the order decides which rows there are, so it stays"
+      (doseq [form forms]
+        (is (=? [[:desc {} [:field {} (meta/id :venues :name)]]]
+                (lib/order-bys (paged (lib/limit ordered 30) form) 0)))))
+    (testing "the stage a page goes on keeps its order"
+      (is (=? [[:desc {} [:field {} (meta/id :venues :name)]]]
+              (lib/order-bys (paged ordered {:page 1, :items 10}) -1))))))
 
 (deftest ^:parallel unknown-columns-test
   (testing "only columns the query returns can be sorted by or added up"
@@ -205,12 +225,29 @@
     (is (= [[2 59] [1 22]]
            (map (partial mapv long) (run query {:page 1, :items 2, :sort [{:name "count", :dir :desc}]}))))))
 
+(deftest nulls-last-test
+  (testing "rows without a value come last in both directions"
+    (let [query (mt/native-query {:query (str "SELECT 1 AS \"N\" UNION ALL SELECT 2 AS \"N\""
+                                              " UNION ALL SELECT CAST(NULL AS INTEGER) AS \"N\"")})]
+      (doseq [[dir expected] {:asc [1 2 nil], :desc [2 1 nil]}]
+        (is (= expected
+               (map (comp #(some-> % long) first)
+                    (run query {:page 1, :items 10, :sort [{:name "N", :dir dir}]}))))))))
+
 (defn- run-totals
   "The totals as a map of column name -> value."
   [query totals]
   (let [results (qp/process-query (assoc query :middleware {:aibi-paging {:totals totals}}))]
     (zipmap (map :name (mt/cols results))
             (map #(if (number? %) (long %) %) (first (mt/rows results))))))
+
+(deftest integer-overflow-test
+  (testing "a sum beyond what an INT holds"
+    (is (= 4294967294
+           (get (run-totals (mt/native-query {:query (str "SELECT CAST(2147483647 AS INTEGER) AS \"N\" UNION ALL"
+                                                           " SELECT CAST(2147483647 AS INTEGER) AS \"N\"")})
+                             [{:name "N"}])
+                "aibi_0_sum")))))
 
 (def ^:private price-totals
   {"aibi_rows" 100, "aibi_0_nonNull" 100, "aibi_0_sum" 203, "aibi_0_min" 1, "aibi_0_max" 4})
@@ -239,6 +276,34 @@
                     {:totals [{:name "PRICE"}]}]]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not return a column named"
                             (run query paging))))))
+
+(deftest unpageable-sql-test
+  (testing "SQL that doesn't run in a subselect fails with an error type of its own, for every form"
+    (doseq [paging [{:page 1, :items 5} {:count? true} {:totals [{:name "ID"}]}]]
+      (testing (pr-str paging)
+        (is (=? {:status :failed, :error_type :aibi-paging-unsupported}
+                (qp/process-query
+                 (qp/userland-query
+                  (assoc (mt/native-query {:query "EXPLAIN SELECT ID FROM VENUES"})
+                         :middleware {:aibi-paging paging})))))))))
+
+(deftest dataset-endpoint-test
+  (testing "POST /api/dataset pages an unsaved question"
+    (is (= [[3] [4]]
+           (->> (mt/user-http-request :crowberto :post 202 "dataset"
+                                      (assoc (mt/mbql-query venues {:fields [$id]})
+                                             :middleware {:aibi-paging {:page 2, :items 2}}))
+                mt/rows
+                (map (partial mapv long))))))
+  (testing "sorted"
+    (is (= [[100] [99]]
+           (->> (mt/user-http-request :crowberto :post 202 "dataset"
+                                      (assoc (mt/mbql-query venues {:fields [$id]})
+                                             :middleware {:aibi-paging {:page 1
+                                                                        :items 2
+                                                                        :sort [{:name "ID", :dir "desc"}]}}))
+                mt/rows
+                (map (partial mapv long)))))))
 
 ;;; ------------------------------------------------------ API -------------------------------------------------------
 

@@ -24,7 +24,10 @@ import { connect } from "metabase/redux";
 import type { State } from "metabase/redux/store";
 import { Box, Popover, UnstyledButton } from "metabase/ui";
 import visualizations from "metabase/visualizations";
-import { isAibiServerPaged } from "metabase/visualizations/custom-visualizations/aibi-server-paging";
+import {
+  isAibiServerPaged,
+  useIsAibiUnpaged,
+} from "metabase/visualizations/custom-visualizations/aibi-server-paging";
 import type { Limit } from "metabase-lib";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
@@ -90,6 +93,7 @@ function QuestionRowCountInner({
   className,
   onChangeLimit,
 }: QuestionRowCountProps) {
+  const isUnpaged = useIsAibiUnpaged(result?.started_at);
   const [opened, { close, toggle }] = useDisclosure(false);
   const databaseId = question.databaseId();
   const { isLoading: loading } = useGetDatabaseQuery(
@@ -102,7 +106,7 @@ function QuestionRowCountInner({
     if (result == null) {
       return "";
     }
-    if (isPagedFromDatabase && !isResultDirty) {
+    if (isPagedFromDatabase && !isUnpaged && !isResultDirty) {
       // The fetched rows are only the start of what the visualization shows;
       // its own pager says how many there are.
       return t`Paged from the database`;
@@ -120,6 +124,7 @@ function QuestionRowCountInner({
     result,
     isResultDirty,
     isPagedFromDatabase,
+    isUnpaged,
     isNative,
     formatNumber,
     hardRowLimit,
