@@ -50,6 +50,7 @@ describe("FormattingWidget", () => {
       "Date style",
       "Abbreviate days and months",
       "Time style",
+      "Between date and time",
       "Separator style",
       "Unit of currency",
       "Currency label style",
@@ -64,15 +65,23 @@ describe("FormattingWidget", () => {
 
     const timeStyleWidget = screen.getByTestId("time_style-formatting-setting");
     const timeStyleRadios = within(timeStyleWidget).getAllByRole("radio");
-    expect(timeStyleRadios).toHaveLength(2);
+    expect(timeStyleRadios).toHaveLength(3);
 
     // eslint-disable-next-line jest-dom/prefer-to-have-value
     expect(timeStyleRadios[0]).toHaveAttribute("value", "h:mm A");
     expect(timeStyleRadios[0]).toBeChecked();
 
     // eslint-disable-next-line jest-dom/prefer-to-have-value
-    expect(timeStyleRadios[1]).toHaveAttribute("value", "HH:mm");
+    expect(timeStyleRadios[1]).toHaveAttribute("value", "hh:mm A");
     expect(timeStyleRadios[1]).not.toBeChecked();
+
+    // eslint-disable-next-line jest-dom/prefer-to-have-value
+    expect(timeStyleRadios[2]).toHaveAttribute("value", "HH:mm");
+    expect(timeStyleRadios[2]).not.toBeChecked();
+
+    // The date delimiter only applies to the numeric styles, and the default
+    // style is not one of them.
+    expect(screen.queryByText("Date delimiter")).not.toBeInTheDocument();
 
     const currencyStyleWidget = screen.getByTestId(
       "currency_style-formatting-setting",
@@ -166,6 +175,59 @@ describe("FormattingWidget", () => {
     await waitFor(() => {
       const toasts = screen.getAllByLabelText("check_filled icon");
       expect(toasts).toHaveLength(6);
+    });
+  });
+
+  it("should write the separator between date and time", async () => {
+    await setup();
+
+    const datetimeSeparatorInput =
+      await screen.findByLabelText("Between date and time");
+    await userEvent.click(datetimeSeparatorInput);
+    await userEvent.click(await screen.findByText("Space only"));
+
+    await waitFor(async () => {
+      const puts = await findRequests("PUT");
+      expect(puts).toHaveLength(1);
+    });
+
+    const [{ url, body }] = await findRequests("PUT");
+    expect(url).toContain("/api/setting/custom-formatting");
+    expect(body).toEqual({
+      value: expect.objectContaining({
+        "type/Temporal": expect.objectContaining({ datetime_separator: " " }),
+      }),
+    });
+  });
+
+  it("should offer the zero-padded date styles and a space delimiter", async () => {
+    await setup();
+
+    const dateStyleInput = await screen.findByLabelText("Date style");
+    await userEvent.click(dateStyleInput);
+    expect(await screen.findByText("31/01/2018")).toBeInTheDocument();
+    expect(await screen.findByText("01/31/2018")).toBeInTheDocument();
+    await userEvent.click(await screen.findByText("2018/01/31"));
+
+    // Picking a numeric style reveals the delimiter control
+    const dateSeparatorInput = await screen.findByLabelText("Date delimiter");
+    await userEvent.click(dateSeparatorInput);
+    await userEvent.click(await screen.findByText("YYYY MM DD"));
+
+    await waitFor(async () => {
+      const puts = await findRequests("PUT");
+      expect(puts).toHaveLength(2);
+    });
+
+    const puts = await findRequests("PUT");
+    const [{ body }] = puts.slice(-1);
+    expect(body).toEqual({
+      value: expect.objectContaining({
+        "type/Temporal": expect.objectContaining({
+          date_style: "YYYY/MM/DD",
+          date_separator: " ",
+        }),
+      }),
     });
   });
 

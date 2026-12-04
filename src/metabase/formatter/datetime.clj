@@ -86,6 +86,7 @@
       ;; normalized, but we'll handle it here too just in case. (#18112)
       "k:mm" (str "h" base-time-format)
       ("h:mm A" "h:mm a") (format "h:%s a" base-time-format)
+      ("hh:mm A" "hh:mm a") (format "hh:%s a" base-time-format)
       time-style)))
 
 (defn- fix-time-style
@@ -115,6 +116,24 @@
         ;; https://stackoverflow.com/a/46395342 provides an explanation.
         (str/replace #"YYYY" "yyyy"))))
 
+(def ^:private default-datetime-separator
+  "What Metabase has always put between a date and a time."
+  ", ")
+
+(defn- datetime-separator-pattern
+  "The text that goes between the date and the time, quoted for `DateTimeFormatter`. Letters in a pattern are format
+  tokens, so an alphanumeric separator -- the ISO `T`, for instance -- has to sit inside single quotes."
+  [{:keys [datetime-separator]}]
+  (-> (or datetime-separator default-datetime-separator)
+      (str/replace #"[A-Za-z0-9]+" "'$0'")))
+
+(defn- join-date-and-time
+  "Append a time pattern to an already post-processed date pattern, using the separator from the viz settings. A `nil`
+  time pattern means the time is not shown, so the date pattern is returned untouched."
+  [date-pattern time-pattern viz-settings]
+  (cond-> date-pattern
+    time-pattern (str (datetime-separator-pattern viz-settings) time-pattern)))
+
 (def ^:private col-type
   "The dispatch function logic for format format-timestring.
   Find the first of the unit or highest type of the object."
@@ -139,14 +158,16 @@
 (defmethod format-timestring :minute [timezone-id temporal-str _col {:keys [date-style time-style] :as viz-settings}]
   (reformat-temporal-str timezone-id temporal-str
                          (-> (or date-style "MMMM d, yyyy")
-                             (str ", " (fix-time-style time-style constants/default-time-style))
-                             (post-process-date-style viz-settings))))
+                             (post-process-date-style viz-settings)
+                             (join-date-and-time (fix-time-style time-style constants/default-time-style)
+                                                 viz-settings))))
 
 (defmethod format-timestring :hour [timezone-id temporal-str _col {:keys [date-style time-style] :as viz-settings}]
   (reformat-temporal-str timezone-id temporal-str
                          (-> (or date-style "MMMM d, yyyy")
-                             (str ", " (fix-time-style time-style "h a"))
-                             (post-process-date-style viz-settings))))
+                             (post-process-date-style viz-settings)
+                             (join-date-and-time (fix-time-style time-style "h a")
+                                                 viz-settings))))
 
 (defmethod format-timestring :day [timezone-id temporal-str _col {:keys [date-style] :as viz-settings}]
   (reformat-temporal-str timezone-id temporal-str
@@ -213,13 +234,10 @@
     (reformat-temporal-str timezone-id temporal-str date-format)))
 
 (defmethod format-timestring :type/DateTime [timezone-id temporal-str _col {:keys [date-style] :as viz-settings}]
-  (let [date-style            (or date-style "MMMM d, yyyy")
-        time-style            (some-> (determine-time-format viz-settings)
+  (let [date-pattern          (post-process-date-style (or date-style "MMMM d, yyyy") viz-settings)
+        time-pattern          (some-> (determine-time-format viz-settings)
                                       (fix-time-style constants/default-time-style))
-        date-time-style       (cond-> date-style
-                                time-style
-                                (str ", " time-style))
-        default-format-string (post-process-date-style date-time-style viz-settings)]
+        default-format-string (join-date-and-time date-pattern time-pattern viz-settings)]
     (u.date/format default-format-string (u.date/parse temporal-str timezone-id) *formatting-locale*)))
 
 (defmethod format-timestring :default [timezone-id temporal-str {:keys [unit] :as col} {:keys [date-style] :as viz-settings}]

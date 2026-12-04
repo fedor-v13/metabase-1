@@ -380,3 +380,130 @@ describe("formatDateTimeForParameter", () => {
     });
   });
 });
+
+describe("datetime_separator", () => {
+  const dateString = "2022-04-27T06:00:00.000Z";
+
+  it("defaults to a comma, as it always has", () => {
+    expect(formatDateTimeWithUnit(dateString, "minute", {})).toBe(
+      "April 27, 2022, 6:00 AM",
+    );
+  });
+
+  it("joins the date and the time with a space", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        datetime_separator: " ",
+      }),
+    ).toBe("April 27, 2022 6:00 AM");
+  });
+
+  it("joins the date and the time with a pipe", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        datetime_separator: " | ",
+      }),
+    ).toBe("April 27, 2022 | 6:00 AM");
+  });
+
+  it("joins the date and the time with a dash", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        datetime_separator: " - ",
+      }),
+    ).toBe("April 27, 2022 - 6:00 AM");
+  });
+
+  it("escapes an alphanumeric separator so dayjs treats it as text", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        datetime_separator: "T",
+      }),
+    ).toBe("April 27, 2022T6:00 AM");
+  });
+
+  it("builds an ISO 8601 timestamp", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        date_style: "YYYY/MM/DD",
+        date_separator: "-",
+        time_style: "HH:mm",
+        time_enabled: "seconds",
+        datetime_separator: "T",
+      }),
+    ).toBe("2022-04-27T06:00:00");
+  });
+
+  it("is ignored when the time is not shown", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        time_enabled: null,
+        datetime_separator: " | ",
+      }),
+    ).toBe("April 27, 2022");
+  });
+});
+
+describe("zero-padded date and time styles", () => {
+  const dateString = "2022-04-07T06:00:00.000Z";
+
+  it.each([
+    ["YYYY/MM/DD", "2022/04/07"],
+    ["DD/MM/YYYY", "07/04/2022"],
+    ["MM/DD/YYYY", "04/07/2022"],
+  ])("formats a day with %s", (date_style, expected) => {
+    expect(formatDateTimeWithUnit(dateString, "day", { date_style })).toBe(
+      expected,
+    );
+  });
+
+  it.each([
+    ["YYYY/MM/DD", "2022/04"],
+    ["DD/MM/YYYY", "04/2022"],
+    ["MM/DD/YYYY", "04/2022"],
+  ])(
+    "formats a month bucket with %s, not a whole date",
+    (date_style, expected) => {
+      expect(formatDateTimeWithUnit(dateString, "month", { date_style })).toBe(
+        expected,
+      );
+    },
+  );
+
+  it("honours a space as the date delimiter", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "day", {
+        date_style: "YYYY/MM/DD",
+        date_separator: " ",
+      }),
+    ).toBe("2022 04 07");
+  });
+
+  it("honours a dot as the date delimiter", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "day", {
+        date_style: "DD/MM/YYYY",
+        date_separator: ".",
+      }),
+    ).toBe("07.04.2022");
+  });
+
+  it("zero-pads the 12-hour clock", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        date_style: "DD/MM/YYYY",
+        time_style: "hh:mm A",
+      }),
+    ).toBe("07/04/2022, 06:00 AM");
+  });
+
+  it("zero-pads the 12-hour clock with seconds", () => {
+    expect(
+      formatDateTimeWithUnit(dateString, "minute", {
+        date_style: "DD/MM/YYYY",
+        time_style: "hh:mm A",
+        time_enabled: "seconds",
+      }),
+    ).toBe("07/04/2022, 06:00:00 AM");
+  });
+});

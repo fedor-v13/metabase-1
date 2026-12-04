@@ -263,6 +263,7 @@ export type ColumnSettings = TimeOnlyOptions & {
   date_format?: string;
   date_separator?: string;
   date_style?: string | null;
+  datetime_separator?: string;
   decimals?: number;
   isExclude?: boolean;
   jsx?: boolean;
