@@ -13,6 +13,7 @@ import {
 } from "metabase/utils/formatting";
 import {
   getDateStyleOptionsForUnit,
+  getDatetimeSeparatorOptions,
   getTimeStyleOptions,
 } from "metabase/visualizations/lib/formatting";
 import type { FormattingSettings } from "metabase-types/api";
@@ -57,8 +58,10 @@ export function FormattingWidget() {
 
   const {
     date_style: dateStyle,
+    date_separator: dateSeparator,
     date_abbreviate: dateAbreviate,
     time_style: timeStyle,
+    datetime_separator: datetimeSeparator,
   } = localValue?.["type/Temporal"] || {};
 
   const { number_separators: numberSeparators } =
@@ -78,7 +81,22 @@ export function FormattingWidget() {
     return [currencyOptions, currencyStyleOptions];
   }, [currency, currencyStyle]);
 
-  const dateStyleOptions = getDateStyleOptionsForUnit("default", dateAbreviate);
+  const dateStyleOptions = getDateStyleOptionsForUnit(
+    "default",
+    dateAbreviate,
+    dateSeparator,
+  );
+
+  // The delimiter only means something for the numeric styles, which are the
+  // ones written with slashes.
+  const hasDateSeparator = /\//.test(dateStyle ?? "");
+  const dateSeparatorStyle = hasDateSeparator ? (dateStyle ?? "") : "M/D/YYYY";
+  const dateSeparatorOptions = [
+    { label: dateSeparatorStyle, value: "/" },
+    { label: dateSeparatorStyle.replace(/\//g, "-"), value: "-" },
+    { label: dateSeparatorStyle.replace(/\//g, "."), value: "." },
+    { label: dateSeparatorStyle.replace(/\//g, " "), value: " " },
+  ];
 
   const handleChange = (newValue: FormattingSettings) => {
     if (_.isEqual(newValue, localValue)) {
@@ -116,6 +134,24 @@ export function FormattingWidget() {
                 })) ?? []
               }
             />
+            {hasDateSeparator && (
+              <FormattingInput
+                id="date_separator"
+                label={t`Date delimiter`}
+                value={dateSeparator ?? "/"}
+                inputType="select"
+                options={dateSeparatorOptions}
+                onChange={(newValue) =>
+                  handleChange({
+                    ...localValue,
+                    "type/Temporal": {
+                      ...localValue?.["type/Temporal"],
+                      date_separator: newValue as string,
+                    },
+                  })
+                }
+              />
+            )}
             <FormattingInput
               id="date_abbreviate"
               label={t`Abbreviate days and months`}
@@ -148,6 +184,25 @@ export function FormattingWidget() {
                   "type/Temporal": {
                     ...localValue?.["type/Temporal"],
                     time_style: newValue as string,
+                  },
+                })
+              }
+            />
+            <FormattingInput
+              id="datetime_separator"
+              label={t`Between date and time`}
+              value={datetimeSeparator ?? ", "}
+              inputType="select"
+              options={getDatetimeSeparatorOptions().map(({ name, value }) => ({
+                label: name,
+                value,
+              }))}
+              onChange={(newValue) =>
+                handleChange({
+                  ...localValue,
+                  "type/Temporal": {
+                    ...localValue?.["type/Temporal"],
+                    datetime_separator: newValue as string,
                   },
                 })
               }

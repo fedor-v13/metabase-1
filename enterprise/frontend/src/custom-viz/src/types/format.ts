@@ -8,6 +8,7 @@ export type FormatValueOptions = {
   date_format?: string;
   date_style?: string;
   date_separator?: string;
+  datetime_separator?: string;
   date_abbreviate?: boolean;
   decimals?: number;
   number_style?: string;
