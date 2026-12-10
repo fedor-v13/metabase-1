@@ -80,6 +80,26 @@
       (t/is (= norm-col-settings (mb.viz/db->norm db-col-settings-old)))
       (t/is (= db-col-settings-new (mb.viz/norm->db norm-col-settings))))))
 
+(t/deftest ^:parallel datetime-separator-round-trip-test
+  (t/testing "The datetime separator survives the DB -> normalized -> DB round trip"
+    (let [col-key     "[\"name\",\"Column Name\"]"
+          db-settings {:date_style         "YYYY/MM/DD"
+                       :date_separator     "-"
+                       :time_style         "hh:mm A"
+                       :datetime_separator " "}
+          norm-settings {::mb.viz/date-style         "YYYY/MM/DD"
+                         ::mb.viz/date-separator     "-"
+                         ::mb.viz/time-style         "hh:mm A"
+                         ::mb.viz/datetime-separator " "}
+          db-form     {:column_settings {col-key db-settings}}
+          norm-form   {::mb.viz/column-settings
+                       {{::mb.viz/column-name "Column Name"} norm-settings}}]
+      (t/is (= norm-form (mb.viz/db->norm db-form)))
+      (t/is (= db-form (mb.viz/norm->db norm-form)))))
+  (t/testing "It is normalized the same way for the instance-wide Localization settings"
+    (t/is (= {::mb.viz/datetime-separator " "}
+             (mb.viz/db->norm-column-settings-entries {:datetime_separator " "})))))
+
 (t/deftest ^:parallel form-transformation-test-2
   (t/testing "Invalid column refs are dropped when viz settings are normalized (#18972)"
     (t/is (= {::mb.viz/column-settings {}}

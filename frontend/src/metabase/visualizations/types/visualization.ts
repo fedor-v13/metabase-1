@@ -446,6 +446,7 @@ export type VisualizationSettingsDefinitions = {
   date_abbreviate?: DatasetColumnSettingDefinition<Value, Props>;
   date_separator?: DatasetColumnSettingDefinition<Value, Props>;
   date_style?: DatasetColumnSettingDefinition<Value, Props>;
+  datetime_separator?: DatasetColumnSettingDefinition<Value, Props>;
   decimals?: DatasetColumnSettingDefinition<Value, Props>;
   display?: SingleSeriesSettingDefinition<Value, Props>;
   "gauge.range"?: SeriesSettingDefinition<Value, Props>;

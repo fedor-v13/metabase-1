@@ -46,6 +46,16 @@ const DATE_STYLE_TO_FORMAT: DATE_STYLE_TO_FORMAT_TYPE = {
     month: "YYYY/M",
     quarter: "YYYY - [Q]Q",
   },
+  "YYYY/MM/DD": {
+    month: "YYYY/MM",
+    quarter: "YYYY - [Q]Q",
+  },
+  "DD/MM/YYYY": {
+    month: "MM/YYYY",
+  },
+  "MM/DD/YYYY": {
+    month: "MM/YYYY",
+  },
   "MMMM D, YYYY": {
     month: "MMMM YYYY",
   },
@@ -1242,6 +1252,20 @@ function replaceDateFormatNames(format: string, options: ColumnSettings) {
     .replace(/\bdddd\b/g, getDayFormat(options));
 }
 
+export const DEFAULT_DATETIME_SEPARATOR = ", ";
+
+/**
+ * Renders the separator that goes between the date and the time as literal
+ * dayjs text. dayjs reads letters in a format string as tokens, so an
+ * alphanumeric separator (such as the ISO "T") has to be wrapped in brackets.
+ */
+function datetimeSeparatorFormat(separator?: string | null) {
+  return (separator ?? DEFAULT_DATETIME_SEPARATOR).replace(
+    /[A-Za-z0-9]+/g,
+    (text) => `[${text}]`,
+  );
+}
+
 export function formatDateTimeWithFormats(
   value: number | string | Date | Dayjs,
   dateFormat: string | undefined,
@@ -1270,7 +1294,9 @@ export function formatDateTimeWithFormats(
   if (shouldIncludeTime) {
     format.push(timeFormat);
   }
-  return m.format(format.join(", "));
+  return m.format(
+    format.join(datetimeSeparatorFormat(options.datetime_separator)),
+  );
 }
 
 export function formatDateTimeWithUnit(
@@ -1387,6 +1413,9 @@ export function getDateStyleOptionsForUnit(
     dateStyleOption("M/D/YYYY", unit, abbreviate, separator),
     dateStyleOption("D/M/YYYY", unit, abbreviate, separator),
     dateStyleOption("YYYY/M/D", unit, abbreviate, separator),
+    dateStyleOption("YYYY/MM/DD", unit, abbreviate, separator),
+    dateStyleOption("DD/MM/YYYY", unit, abbreviate, separator),
+    dateStyleOption("MM/DD/YYYY", unit, abbreviate, separator),
   ];
   const seen = new Set();
   return options.filter((option) => {
@@ -1419,10 +1448,28 @@ function dateStyleOption(
 export function getTimeStyleOptions(unit: DatetimeUnit) {
   return [
     timeStyleOption("h:mm A", t`12-hour clock`),
+    timeStyleOption("hh:mm A", t`12-hour clock, zero-padded`),
     ...(unit === "hour-of-day"
       ? [timeStyleOption("h A", "12-hour clock without minutes")]
       : []),
     timeStyleOption("HH:mm", t`24-hour clock`),
+  ];
+}
+
+/**
+ * The separators offered for the text that goes between a date and a time.
+ * Shared by the per-column setting and the instance-wide Localization setting.
+ */
+export function getDatetimeSeparatorOptions(): {
+  name: string;
+  value: string;
+}[] {
+  return [
+    { name: t`Comma`, value: DEFAULT_DATETIME_SEPARATOR },
+    { name: t`Space only`, value: " " },
+    { name: "T (ISO 8601)", value: "T" },
+    { name: t`Pipe`, value: " | " },
+    { name: t`Dash`, value: " - " },
   ];
 }
 

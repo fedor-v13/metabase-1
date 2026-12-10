@@ -15,8 +15,10 @@ import { hasHour } from "metabase/utils/formatting/datetime-utils";
 import MetabaseSettings from "metabase/utils/settings";
 import { getVisualizationRaw } from "metabase/visualizations";
 import {
+  DEFAULT_DATETIME_SEPARATOR,
   getDateFormatFromStyle,
   getDateStyleOptionsForUnit,
+  getDatetimeSeparatorOptions,
   getTimeStyleOptions,
 } from "metabase/visualizations/lib/formatting";
 import { getDeduplicatedTableColumnSettings } from "metabase/visualizations/lib/settings/utils";
@@ -192,6 +194,7 @@ export const DATE_COLUMN_SETTINGS: VisualizationSettingsDefinitions = {
           { name: style, value: "/" },
           { name: style.replace(/\//g, "-"), value: "-" },
           { name: style.replace(/\//g, "."), value: "." },
+          { name: style.replace(/\//g, " "), value: " " },
         ],
       };
     },
@@ -247,6 +250,21 @@ export const DATE_COLUMN_SETTINGS: VisualizationSettingsDefinitions = {
     getDefault: () => "h:mm A",
     getProps: (column) => ({
       options: getTimeStyleOptions(column.unit ?? "default"),
+    }),
+    getHidden: (column, settings) =>
+      hasCoarseDateGranularity(settings) ||
+      !settings.time_enabled ||
+      isDateWithoutTime(column),
+    readDependencies: ["time_enabled", "date_granularity"],
+  },
+  datetime_separator: {
+    get title() {
+      return t`Between date and time`;
+    },
+    widget: "select",
+    getDefault: () => DEFAULT_DATETIME_SEPARATOR,
+    getProps: () => ({
+      options: getDatetimeSeparatorOptions(),
     }),
     getHidden: (column, settings) =>
       hasCoarseDateGranularity(settings) ||

@@ -326,3 +326,72 @@
           (is (re-find #"juillet" french-result))
           (is (= original-jvm-locale (Locale/getDefault)))))
       (is (= original-jvm-locale (Locale/getDefault))))))
+
+(deftest ^:parallel determine-time-format-zero-padded-test
+  (testing "The zero-padded 12-hour clock keeps the requested precision"
+    (is (= "hh:mm a" (#'datetime/determine-time-format {:time-style "hh:mm A"})))
+    (is (= "hh:mm:ss a" (#'datetime/determine-time-format {:time-style   "hh:mm A"
+                                                           :time-enabled "seconds"})))
+    (is (= "hh:mm:ss.SSS a" (#'datetime/determine-time-format {:time-style   "hh:mm A"
+                                                               :time-enabled "milliseconds"})))))
+
+(deftest datetime-separator-test
+  (mt/with-temporary-setting-values [site-locale       "en"
+                                     custom-formatting nil]
+    (testing "The text between the date and the time is a comma by default"
+      (is (= "July 16, 2020, 6:04 PM"
+             (format-temporal-str "UTC" now {:effective_type :type/DateTime})))
+      (is (= "July 16, 2020, 6:04 PM"
+             (format-temporal-str "UTC" now {:unit :minute}))))
+    (doseq [[separator expected] {", "  "July 16, 2020, 6:04 PM"
+                                  " "   "July 16, 2020 6:04 PM"
+                                  "T"   "July 16, 2020T6:04 PM"
+                                  " | " "July 16, 2020 | 6:04 PM"
+                                  " - " "July 16, 2020 - 6:04 PM"}]
+      (testing (str "The separator " (pr-str separator) " is used for a :type/DateTime column")
+        (is (= expected
+               (format-temporal-str "UTC" now
+                                    {:effective_type :type/DateTime
+                                     :settings       {:datetime_separator separator}}))))
+      (testing (str "The separator " (pr-str separator) " is used for the :minute unit")
+        (is (= expected
+               (format-temporal-str "UTC" now
+                                    {:unit     :minute
+                                     :settings {:datetime_separator separator}})))))
+    (testing "The separator is left out when the time is not shown"
+      (is (= "July 16, 2020"
+             (format-temporal-str "UTC" now
+                                  {:effective_type :type/DateTime
+                                   :settings       {:time_enabled       nil
+                                                    :datetime_separator " | "}}))))
+    (testing "The options compose into an ISO 8601 timestamp"
+      (is (= "2020-07-16T18:04:00"
+             (format-temporal-str "UTC" now
+                                  {:effective_type :type/DateTime
+                                   :settings       {:date_style         "YYYY/MM/DD"
+                                                    :date_separator     "-"
+                                                    :time_style         "HH:mm"
+                                                    :time_enabled       "seconds"
+                                                    :datetime_separator "T"}}))))
+    (testing "A zero-padded European date with a zero-padded 12-hour clock"
+      (is (= "16.07.2020 06:04 PM"
+             (format-temporal-str "UTC" now
+                                  {:effective_type :type/DateTime
+                                   :settings       {:date_style         "DD/MM/YYYY"
+                                                    :date_separator     "."
+                                                    :time_style         "hh:mm A"
+                                                    :datetime_separator " "}}))))
+    (testing "A space works as the date delimiter"
+      (is (= "2020 07 16"
+             (format-temporal-str "UTC" now
+                                  {:effective_type :type/Date
+                                   :settings       {:date_style     "YYYY/MM/DD"
+                                                    :date_separator " "}}))))
+    (testing "The separator also comes from the instance-wide Localization settings"
+      (mt/with-temporary-setting-values [custom-formatting {:type/Temporal {:datetime_separator " "}}]
+        (let [global-settings (m/map-vals mb.viz/db->norm-column-settings-entries
+                                          (appearance/custom-formatting))]
+          (is (= "July 16, 2020 6:04 PM"
+                 (format-temporal-str "UTC" now
+                                      {:effective_type :type/DateTime}
+                                      {::mb.viz/global-column-settings global-settings}))))))))

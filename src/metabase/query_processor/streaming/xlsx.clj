@@ -63,7 +63,8 @@
     ::mb.viz/date-separator
     ::mb.viz/date-abbreviate
     ::mb.viz/time-enabled
-    ::mb.viz/time-style})
+    ::mb.viz/time-style
+    ::mb.viz/datetime-separator})
 
 (defn- currency-format-string
   "Adds a currency to the base format string as either a suffix (for pluralized names) or
@@ -185,8 +186,28 @@
         "h:mm A"
         (str base-time-format " am/pm")
 
+        "hh:mm A"
+        (str "h" base-time-format " am/pm")
+
         "h A"
-        "h am/pm"))))
+        "h am/pm"
+
+        ;; Fall back to the 12-hour clock for a style we don't know about, rather than throwing (`condp` with no
+        ;; default throws on no match).
+        (str base-time-format " am/pm")))))
+
+(def ^:private default-datetime-separator
+  "What Metabase has always put between a date and a time."
+  ", ")
+
+(defn- datetime-separator
+  "The text that goes between the date and the time. Anything other than the long-standing comma is emitted as a
+  quoted Excel literal, so a separator that Excel would otherwise read as a format code comes out as typed."
+  [format-settings]
+  (let [separator (or (::mb.viz/datetime-separator format-settings) default-datetime-separator)]
+    (if (= separator default-datetime-separator)
+      separator
+      (str "\"" separator "\""))))
 
 (defn- add-time-format
   "Adds the appropriate time setting to a date format string if necessary, producing a datetime format string."
@@ -197,7 +218,7 @@
     (if-let [time-format (time-format format-settings)]
       (cond->> time-format
         (seq format-string)
-        (str format-string ", "))
+        (str format-string (datetime-separator format-settings)))
       format-string)
     format-string))
 
@@ -207,6 +228,9 @@
   (case date-format
     "m/d/yyyy" "m/yyyy"
     "yyyy/m/d" "yyyy/m"
+    "yyyy/mm/dd" "yyyy/mm"
+    "dd/mm/yyyy" "mm/yyyy"
+    "mm/dd/yyyy" "mm/yyyy"
     ;; Default for all other styles
     "mmmm, yyyy"))
 

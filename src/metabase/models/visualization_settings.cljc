@@ -306,6 +306,7 @@
    :date_abbreviate               ::date-abbreviate
    :time_enabled                  ::time-enabled
    :time_style                    ::time-style
+   :datetime_separator            ::datetime-separator
    :number_style                  ::number-style
    :currency                      ::currency
    :currency_style                ::currency-style

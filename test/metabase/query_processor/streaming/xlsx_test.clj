@@ -809,3 +809,58 @@
     (binding [qp.xlsx/*number-of-characters-cell* 5]
       (is (= ["abcde"]
              (second (xlsx-export [{:id 0, :name "Col"}] {} [["abcdefghijklmnopqrstuvwxyz"]])))))))
+
+(deftest format-settings->format-string-datetime-separator-test
+  (mt/with-temporary-setting-values [custom-formatting {}]
+    (testing "Datetime formatting"
+      (let [date-col {:semantic_type :type/CreationTimestamp, :effective_type :type/Temporal}]
+        (testing "datetime-separator"
+          (testing "the long-standing comma is emitted as it always was"
+            (is (= "mmmm d, yyyy, h:mm am/pm" (format-string {} date-col)))
+            (is (= "mmmm d, yyyy, h:mm am/pm" (format-string {::mb.viz/datetime-separator ", "} date-col))))
+          (testing "anything else is emitted as quoted literal text"
+            (is (= "mmmm d, yyyy\" \"h:mm am/pm"   (format-string {::mb.viz/datetime-separator " "} date-col)))
+            (is (= "mmmm d, yyyy\"T\"h:mm am/pm"   (format-string {::mb.viz/datetime-separator "T"} date-col)))
+            (is (= "mmmm d, yyyy\" | \"h:mm am/pm" (format-string {::mb.viz/datetime-separator " | "} date-col)))
+            (is (= "mmmm d, yyyy\" - \"h:mm am/pm" (format-string {::mb.viz/datetime-separator " - "} date-col))))
+          (testing "the separator is left out when the time is not shown"
+            (is (= "mmmm d, yyyy" (format-string {::mb.viz/datetime-separator " | "
+                                                  ::mb.viz/time-enabled      nil} date-col))))
+          (testing "the separator on its own marks the column as a datetime (#datetime-setting-keys)"
+            (is (= "mmmm d, yyyy\" \"h:mm am/pm"
+                   (format-string {::mb.viz/datetime-separator " "} {:effective_type :type/DateTime}))))
+          (testing "it comes from the instance-wide Localization settings too"
+            (mt/with-temporary-setting-values [custom-formatting {:type/Temporal {:datetime_separator " "}}]
+              (is (= "mmmm d, yyyy\" \"h:mm am/pm" (format-string {} date-col))))))))))
+
+(deftest format-settings->format-string-zero-padded-test
+  (mt/with-temporary-setting-values [custom-formatting {}]
+    (testing "Datetime formatting"
+      (let [date-col  {:semantic_type :type/CreationTimestamp, :effective_type :type/Temporal}
+            month-col (assoc date-col :unit :month)]
+        (testing "zero-padded date styles"
+          (is (= "yyyy/mm/dd, h:mm am/pm" (format-string {::mb.viz/date-style "YYYY/MM/DD"} date-col)))
+          (is (= "dd/mm/yyyy, h:mm am/pm" (format-string {::mb.viz/date-style "DD/MM/YYYY"} date-col)))
+          (is (= "mm/dd/yyyy, h:mm am/pm" (format-string {::mb.viz/date-style "MM/DD/YYYY"} date-col)))
+          (testing "with a non-slash delimiter"
+            (is (= "dd.mm.yyyy, h:mm am/pm" (format-string {::mb.viz/date-style     "DD/MM/YYYY"
+                                                            ::mb.viz/date-separator "."} date-col)))))
+        (testing "a month bucket keeps the month style, not a whole date"
+          (is (= "yyyy/mm" (format-string {::mb.viz/date-style "YYYY/MM/DD"} month-col)))
+          (is (= "mm/yyyy" (format-string {::mb.viz/date-style "DD/MM/YYYY"} month-col)))
+          (is (= "mm/yyyy" (format-string {::mb.viz/date-style "MM/DD/YYYY"} month-col))))
+        (testing "zero-padded 12-hour clock"
+          (is (= "mmmm d, yyyy, hh:mm am/pm"        (format-string {::mb.viz/time-style "hh:mm A"} date-col)))
+          (is (= "mmmm d, yyyy, hh:mm:ss am/pm"     (format-string {::mb.viz/time-style   "hh:mm A"
+                                                                    ::mb.viz/time-enabled "seconds"} date-col)))
+          (is (= "mmmm d, yyyy, hh:mm:ss.000 am/pm" (format-string {::mb.viz/time-style   "hh:mm A"
+                                                                    ::mb.viz/time-enabled "milliseconds"} date-col))))
+        (testing "an unrecognised time style falls back to the 12-hour clock instead of throwing"
+          (is (= "mmmm d, yyyy, h:mm am/pm" (format-string {::mb.viz/time-style "something else"} date-col))))
+        (testing "an ISO 8601 timestamp"
+          (is (= "yyyy-mm-dd\"T\"hh:mm:ss"
+                 (format-string {::mb.viz/date-style         "YYYY/MM/DD"
+                                 ::mb.viz/date-separator     "-"
+                                 ::mb.viz/time-style         "HH:mm"
+                                 ::mb.viz/time-enabled       "seconds"
+                                 ::mb.viz/datetime-separator "T"} date-col))))))))
