@@ -500,6 +500,108 @@
       (quot max-rows num-aggs)
       max-rows)))
 
+;;; ------------------------------------- AIBI fork: paging by outermost row group -------------------------------------
+;;;
+;;; A pivot table over more rows than [[pivot-query-max-rows]] can't be shown whole. With `:aibi-paging` in its
+;;; `:middleware` (the `aibi_paging` param of the card, dashcard, public and embed query endpoints, which run a pivot
+;;; card through [[run-pivot-query]]) it is shown one page of outermost row groups (the values of the first pivot row
+;;; breakout, `B0`) at a time instead:
+;;;
+;;;   {:page 2, :items 100} ; the pivot table of the 101st-200th values of B0, in the table's order of B0
+;;;   {:count? true}        ; one row: how many values B0 has
+;;;
+;;; The values of a page are found with a query of B0 alone (the question's filters, the same bucketing), paged by
+;;; [[metabase.query-processor.middleware.aibi-paging]], so the SQL Server rules there hold here too. The subqueries
+;;; whose breakouts include B0 (the table's body and its subtotals) are then filtered to those values. The others (the
+;;; grand totals) are not, so they cover the whole result on every page. The values never leave the server, so dates
+;;; and decimals keep their exact values.
+;;;
+;;; The result's `data.aibi_pivot_page` says `{page, items, groups, hasMore}`.
+;;;
+;;; Before this, `:aibi-paging` reached every subquery and paged each one on its own; it is now always taken out of
+;;; them.
+
+(def ^:private aibi-max-groups
+  "The most values of B0 one page may hold. Each is a parameter of the subqueries' SQL, and SQL Server takes at most
+  2,100 of those per query."
+  500)
+
+(defn- aibi-unsupported [message]
+  (ex-info message {:type qp.error-type/aibi-paging-unsupported}))
+
+(defn- aibi-page-breakout
+  "The index of the breakout pages are made of: the first pivot row."
+  [query pivot-opts]
+  (let [b0 (first (:pivot-rows pivot-opts))]
+    (when-not b0
+      (throw (aibi-unsupported (tru "A pivot table without rows can''t be paged."))))
+    (when (get-in (nth (lib/breakouts query) b0) [1 :binning])
+      (throw (aibi-unsupported (tru "A pivot table whose first row is binned can''t be paged."))))
+    b0))
+
+(defn- aibi-key-query
+  "The query for the values of breakout `b0` of `query`: the same filters and bucketing, nothing added up."
+  [query b0]
+  (let [breakout (nth (lib/breakouts query) b0)]
+    (-> query
+        (update :middleware dissoc :aibi-paging :pivot-options :js-int-to-string?)
+        (assoc-in [:middleware :skip-results-metadata?] true)
+        (assoc :cache-strategy {:type :nocache})
+        (lib/update-query-stage -1 dissoc :aggregation :breakout :order-by :limit :page)
+        (lib/breakout -1 (lib/fresh-uuids breakout)))))
+
+(defn- aibi-key-name [key-query]
+  (:name (first (lib/returned-columns key-query))))
+
+(defn- aibi-page-keys
+  "The values of breakout `b0` on page `page`, in the table's order of them; rows without one go last."
+  [query b0 {:keys [page items]} pivot-opts]
+  (let [key-query (-> (aibi-key-query query b0)
+                      (update :middleware dissoc :userland-query? :add-default-userland-constraints?))
+        key-name  (aibi-key-name key-query)
+        dir       (if (= :descending (get-in pivot-opts [:column-sort-order b0])) :desc :asc)
+        ;; The outer run may be streaming to the client; don't let this one end that stream.
+        result    (binding [qp.pipeline/*result* qp.pipeline/default-result-handler]
+                    (qp/process-query
+                     (assoc-in key-query [:middleware :aibi-paging]
+                               {:page page, :items items, :sort [{:name key-name, :dir dir}]})))
+        index     (or (first (keep-indexed (fn [i col] (when (= (:name col) key-name) i))
+                                           (get-in result [:data :cols])))
+                      0)]
+    (mapv #(nth % index) (get-in result [:data :rows]))))
+
+(defn- aibi-key-filter
+  "A filter to the rows whose breakout is one of `page-keys`."
+  [breakout page-keys]
+  (let [ref      #(lib/fresh-uuids breakout)
+        values   (remove nil? page-keys)
+        ;; one `=` per value, so each turns into the date range of its bucket
+        clauses  (cond-> (cond
+                           (empty? values)                     []
+                           (get-in breakout [1 :temporal-unit]) (mapv #(lib/= (ref) %) values)
+                           :else                               [(apply lib/= (ref) values)])
+                   (some nil? page-keys) (conj (lib/is-null (ref))))]
+    (case (count clauses)
+      ;; past the last page: no rows
+      0 (lib/and (lib/is-null (ref)) (lib/not-null (ref)))
+      1 (first clauses)
+      (apply lib/or clauses))))
+
+(defn- aibi-filter-queries
+  "Filter the subqueries that break out by `b0` to the rows of `page-keys`; leave the grand totals whole."
+  [queries query b0 page-keys]
+  (let [breakout (nth (lib/breakouts query) b0)]
+    (for [subquery queries]
+      (if (some #{b0} (:qp.pivot/unremapped-breakout-combination subquery))
+        (lib/filter subquery -1 (aibi-key-filter breakout page-keys))
+        subquery))))
+
+(defn- aibi-page-rff
+  "`rff` with the paging of the result in its `data.aibi_pivot_page`."
+  [rff page-info]
+  (fn [metadata]
+    (rff (assoc metadata :aibi_pivot_page page-info))))
+
 (mu/defn run-pivot-query
   "Run the pivot query. You are expected to wrap this call in [[metabase.query-processor.streaming/streaming-response]]
   yourself."
@@ -517,18 +619,39 @@
      (let [query       (-> query
                            qp.middleware.normalize/normalize-preprocessing-middleware ; normalize to MBQL 5 if needed.
                            lib/prepare-after-deserialization)
+           ;; AIBI fork: paging is the whole pivot table's, never one subquery's
+           aibi-paging (not-empty (get-in query [:middleware :aibi-paging]))
+           query       (update query :middleware dissoc :aibi-paging)
            rff         (or rff qp.reducible/default-rff)
            pivot-opts  (or
                         (pivot-options query (get query :viz-settings))
                         (pivot-options query (get-in query [:info :visualization-settings]))
                         (not-empty (select-keys query [:pivot-rows :pivot-cols :pivot-measures :show-row-totals :show-column-totals])))
-           pivot-limit (pivot-query-max-rows query)
-           query       (-> query
-                           (assoc-in [:middleware :pivot-options] pivot-opts)
-                           (assoc-in [:constraints :max-results] pivot-limit)
-                           (cond-> (get-in query [:constraints :max-results-bare-rows])
-                             (update-in [:constraints :max-results-bare-rows] min pivot-limit))
-                           add-canonical-col-info)
-           all-queries (generate-queries query pivot-opts)]
-       (binding [qp.pipeline/*pivot?* true]
-         (process-multiple-queries all-queries rff pivot-limit))))))
+           b0          (when aibi-paging
+                         (when (some? (:totals aibi-paging))
+                           (throw (aibi-unsupported (tru "A pivot table has its own totals."))))
+                         (aibi-page-breakout query pivot-opts))]
+       (if (:count? aibi-paging)
+         (process-multiple-queries [(assoc-in (aibi-key-query query b0) [:middleware :aibi-paging] {:count? true})]
+                                   rff
+                                   nil)
+         (let [page-opts   (when aibi-paging
+                             {:page  (or (:page aibi-paging) 1)
+                              :items (min (or (:items aibi-paging) 100) aibi-max-groups)})
+               page-keys   (when page-opts
+                             (aibi-page-keys query b0 page-opts pivot-opts))
+               pivot-limit (pivot-query-max-rows query)
+               query       (-> query
+                               (assoc-in [:middleware :pivot-options] pivot-opts)
+                               (assoc-in [:constraints :max-results] pivot-limit)
+                               (cond-> (get-in query [:constraints :max-results-bare-rows])
+                                 (update-in [:constraints :max-results-bare-rows] min pivot-limit))
+                               add-canonical-col-info)
+               all-queries (cond-> (generate-queries query pivot-opts)
+                             page-opts (aibi-filter-queries query b0 page-keys))
+               rff         (cond-> rff
+                             page-opts (aibi-page-rff (assoc page-opts
+                                                             :groups  (count page-keys)
+                                                             :hasMore (= (count page-keys) (:items page-opts)))))]
+           (binding [qp.pipeline/*pivot?* true]
+             (process-multiple-queries all-queries rff pivot-limit))))))))
