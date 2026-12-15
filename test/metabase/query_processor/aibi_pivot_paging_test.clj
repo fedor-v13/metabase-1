@@ -75,11 +75,10 @@
   (testing "the page follows the table's own order of the outermost group"
     (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
       (mt/dataset test-data
-        (let [query (assoc (qp.pivot.test-util/pivot-query)
-                           :pivot-rows [0 1]
-                           :pivot-cols [2]
-                           :info {:visualization-settings
-                                  {:column_settings {"[\"name\",\"STATE\"]" {:pivot_table.column_sort_order "descending"}}}})
+        (let [query (assoc (qp.pivot.test-util/pivot-query false)
+                           :viz-settings
+                           {:pivot_table.column_split {:rows ["STATE" "SOURCE"], :columns ["CATEGORY"]}
+                            :column_settings          {"[\"name\",\"STATE\"]" {:pivot_table.column_sort_order "descending"}}})
               full  (mt/rows (run query nil))
               keys  (take 3 (reverse (sort (distinct (keep first full)))))]
           (is (= (sorted-rows (expected-page full 0 0 3 keys))
