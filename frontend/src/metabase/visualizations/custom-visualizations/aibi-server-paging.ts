@@ -209,7 +209,13 @@ export type AibiPagingContext =
     }
   | { kind: "public-card"; uuid: string; parameters: string }
   | { kind: "card"; cardId: number; parameters: unknown }
-  | { kind: "adhoc"; datasetQuery: unknown; parameters: unknown };
+  | {
+      kind: "adhoc";
+      datasetQuery: unknown;
+      parameters: unknown;
+      /** A pivot table's `pivot_rows` and the like: run on the pivot endpoint. */
+      pivotOptions?: Record<string, unknown>;
+    };
 
 /** Where to fetch pages from, or `null` where paging isn't supported. */
 export function resolveAibiPagingContext({
@@ -222,6 +228,7 @@ export function resolveAibiPagingContext({
   requestParameters,
   slugParameters,
   questionParameters,
+  pivotOptions,
 }: {
   embedToken: string | null;
   publicUuid: string | null;
@@ -236,6 +243,8 @@ export function resolveAibiPagingContext({
   slugParameters: Record<string, unknown>;
   /** Public and embedded questions: the `parameters` the result was run with. */
   questionParameters?: string;
+  /** AIBI fork: a pivot table's options, for an unsaved one. */
+  pivotOptions?: Record<string, unknown>;
 }): AibiPagingContext | null {
   if (!card) {
     return null;
@@ -265,6 +274,7 @@ export function resolveAibiPagingContext({
       kind: "adhoc",
       datasetQuery: card.dataset_query,
       parameters: requestParameters,
+      ...(pivotOptions ? { pivotOptions } : {}),
     };
   }
   if (typeof card.id !== "number") {
@@ -362,9 +372,10 @@ export function buildAibiPageRequest(
     case "adhoc":
       return {
         method: "POST",
-        url: "/api/dataset",
+        url: context.pivotOptions ? "/api/dataset/pivot" : "/api/dataset",
         body: {
           ...(context.datasetQuery as Record<string, unknown>),
+          ...context.pivotOptions,
           ...(context.parameters ? { parameters: context.parameters } : {}),
           middleware: {
             "aibi-paging": "count" in request ? { "count?": true } : paging,
@@ -394,13 +405,24 @@ function getAibiGetUrl(
   }
 }
 
-type AibiResult = { rows: RowValue[][]; cols: DatasetColumn[] };
+/** What a pivot table's page holds (`data.aibi_pivot_page`). */
+type AibiPivotPage = { groups?: number; hasMore?: boolean };
+
+type AibiResult = {
+  rows: RowValue[][];
+  cols: DatasetColumn[];
+  pivotPage?: AibiPivotPage;
+};
 
 type DatasetResponse = {
   status?: string;
   error?: unknown;
   error_type?: string;
-  data?: { rows?: RowValue[][]; cols?: DatasetColumn[] };
+  data?: {
+    rows?: RowValue[][];
+    cols?: DatasetColumn[];
+    aibi_pivot_page?: AibiPivotPage;
+  };
 };
 
 export type AibiFailure = {
@@ -429,7 +451,13 @@ export function readAibiResponse(response: unknown): AibiResult | AibiFailure {
   }
   const rows = dataset.data?.rows;
   return Array.isArray(rows)
-    ? { rows, cols: dataset.data?.cols ?? [] }
+    ? {
+        rows,
+        cols: dataset.data?.cols ?? [],
+        ...(dataset.data?.aibi_pivot_page
+          ? { pivotPage: dataset.data.aibi_pivot_page }
+          : {}),
+      }
     : { error: "No rows in the response", unsupported: false };
 }
 
@@ -664,6 +692,8 @@ export function useAibiServerPaging({
   publicUuid,
   questionParameters,
   settingsPrefix,
+  isPivot = false,
+  pivotOptions,
 }: {
   settings: Record<string, unknown>;
   series: Series;
@@ -675,6 +705,13 @@ export function useAibiServerPaging({
   questionParameters?: string;
   /** Read only the paging settings with this prefix, see [[readAibiPagingSettings]]. */
   settingsPrefix?: string;
+  /**
+   * AIBI fork: Metabase's pivot table, paged by its outermost row group when
+   * it has more rows than it can show (`pivot_rows_truncated`).
+   */
+  isPivot?: boolean;
+  /** The pivot table's options, for an unsaved one. */
+  pivotOptions?: Record<string, unknown>;
 }): {
   series: Series;
   pagination: AibiPagination;
@@ -682,12 +719,19 @@ export function useAibiServerPaging({
   onRequestSort: (sort: AibiSort[] | null) => void;
   totals: AibiTotals | undefined;
   onRequestTotals: (columnNames: string[]) => void;
+  /** Whether a page has arrived, and how many groups a pivot table's has. */
+  page: { hasArrived: boolean; groups: number | null };
 } | null {
   const first = series?.[0];
   const isPaged =
     // a visualizer card's rows come from several results
     !first?.columnValuesMapping &&
-    isAibiServerPaged(settings, first?.data?.rows_truncated, settingsPrefix);
+    isAibiServerPaged(
+      settings,
+      isPivot ? first?.data?.pivot_rows_truncated : first?.data?.rows_truncated,
+      settingsPrefix,
+    );
+  const pivotOptionsKey = JSON.stringify(pivotOptions ?? null);
   const pageSize =
     readAibiPagingSettings(settings, settingsPrefix)?.pageSize ??
     AIBI_DEFAULT_PAGE_SIZE;
@@ -721,6 +765,7 @@ export function useAibiServerPaging({
             requestParameters: JSON.parse(requestParametersKey),
             slugParameters: JSON.parse(slugParametersKey),
             questionParameters,
+            pivotOptions: JSON.parse(pivotOptionsKey) ?? undefined,
           })
         : null,
     // Keyed on contents: the host hands over fresh objects on most renders.
@@ -737,6 +782,7 @@ export function useAibiServerPaging({
       requestParametersKey,
       slugParametersKey,
       questionParameters,
+      pivotOptionsKey,
     ],
   );
 
@@ -887,24 +933,33 @@ export function useAibiServerPaging({
     const aligned = state.result
       ? alignAibiRows(state.result, first.data.cols)
       : null;
-    // Until page 1 arrives, the start of the usual result stands in for it.
-    const rows = aligned ?? first.data.rows.slice(0, pageSize);
+    // Until page 1 arrives, the start of the usual result stands in for it; a
+    // pivot table's would be a misleading part of one.
+    const rows = aligned ?? (isPivot ? [] : first.data.rows.slice(0, pageSize));
     const cols = state.result
       ? mergeAibiRemappings(first.data.cols, state.result)
       : first.data.cols;
     return [
       {
         ...first,
-        data: { ...first.data, rows, cols, rows_truncated: 0 },
+        data: {
+          ...first.data,
+          rows,
+          cols,
+          rows_truncated: 0,
+          ...(isPivot ? { pivot_rows_truncated: undefined } : {}),
+        },
       },
       ...series.slice(1),
     ] as Series;
-  }, [series, first, state.result, pageSize]);
+  }, [series, first, state.result, pageSize, isPivot]);
 
   if (!context || !first?.data || unpagedKey === resetKey) {
     return null;
   }
-  const rowsOnPage = pagedSeries[0].data.rows.length;
+  const groups = state.result?.pivotPage?.groups ?? null;
+  // a pivot table's pages are of groups, not rows
+  const rowsOnPage = groups ?? pagedSeries[0].data.rows.length;
   return {
     series: pagedSeries,
     pagination: {
@@ -920,6 +975,7 @@ export function useAibiServerPaging({
     onRequestSort,
     totals,
     onRequestTotals,
+    page: { hasArrived: state.result !== null, groups },
   };
 }
 

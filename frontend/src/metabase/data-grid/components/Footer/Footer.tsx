@@ -40,6 +40,8 @@ export interface ServerPagination {
   loading: boolean;
   error: string | null;
   onRequestPage: (page: number, pageSize: number) => void;
+  /** What a page holds, when not rows: a pivot table's row groups. */
+  itemLabel?: string;
 }
 
 export const Footer = <TData,>({
@@ -116,7 +118,7 @@ export const Footer = <TData,>({
   return null;
 };
 
-function ServerPaginationFooter({
+export function ServerPaginationFooter({
   page,
   pageSize,
   rowsOnPage,
@@ -125,6 +127,7 @@ function ServerPaginationFooter({
   loading,
   error,
   onRequestPage,
+  itemLabel,
 }: ServerPagination) {
   const formatNumber = useNumberFormatter();
   const start = (page - 1) * pageSize + 1;
@@ -132,9 +135,13 @@ function ServerPaginationFooter({
   const range =
     rowsOnPage === 0
       ? t`No rows`
-      : total !== null
-        ? t`Rows ${formatNumber(start)}-${formatNumber(end)} of ${formatNumber(total)}`
-        : t`Rows ${formatNumber(start)}-${formatNumber(end)}`;
+      : itemLabel !== undefined
+        ? total !== null
+          ? t`${itemLabel} ${formatNumber(start)}-${formatNumber(end)} of ${formatNumber(total)}`
+          : t`${itemLabel} ${formatNumber(start)}-${formatNumber(end)}`
+        : total !== null
+          ? t`Rows ${formatNumber(start)}-${formatNumber(end)} of ${formatNumber(total)}`
+          : t`Rows ${formatNumber(start)}-${formatNumber(end)}`;
   const message = error ?? (loading ? t`Loading…` : range);
 
   return (

@@ -4,6 +4,7 @@ import _ from "underscore";
 
 import { displayNameForColumn } from "metabase/utils/formatting";
 import { ChartSettingIconRadio } from "metabase/visualizations/components/settings/ChartSettingIconRadio";
+import { ChartSettingNumberInput } from "metabase/visualizations/components/settings/ChartSettingNumberInput";
 import { ChartSettingsTableFormatting } from "metabase/visualizations/components/settings/ChartSettingsTableFormatting";
 import {
   COLLAPSED_ROWS_SETTING,
@@ -144,6 +145,57 @@ export const settings = {
 
       return addMissingCardBreakouts(setting, columnsToPartition);
     },
+  },
+  // AIBI fork: a pivot table over more rows than it can show is paged from the
+  // database by its outermost row group. See `useAibiServerPaging`.
+  "pivot_table.pagination_mode": {
+    getSection: () => t`Columns`,
+    get title() {
+      return t`Page from the database above the row limit`;
+    },
+    widget: "select",
+    dashboard: true,
+    getProps: () => ({
+      options: [
+        {
+          get name() {
+            return t`Automatically`;
+          },
+          value: "auto",
+        },
+        {
+          get name() {
+            return t`Never`;
+          },
+          value: "off",
+        },
+      ],
+    }),
+    getDefault: () => "auto",
+    isValid: (_series: Series, settings: VisualizationSettings) =>
+      ["auto", "off"].includes(settings["pivot_table.pagination_mode"]),
+  },
+  "pivot_table.page_size": {
+    getSection: () => t`Columns`,
+    get title() {
+      return t`Row groups per page`;
+    },
+    widget: ChartSettingNumberInput,
+    dashboard: true,
+    default: 100,
+    // the backend takes at most 500 groups per page
+    isValid: (_series: Series, settings: VisualizationSettings) => {
+      const size = Number(settings["pivot_table.page_size"]);
+      return Number.isInteger(size) && size >= 10 && size <= 500;
+    },
+    getHidden: (_series: Series, settings: ComputedVisualizationSettings) =>
+      settings["pivot_table.pagination_mode"] === "off",
+    readDependencies: ["pivot_table.pagination_mode"],
+    getProps: () => ({ min: 10, max: 500 }),
+  },
+  "pivot_table.server_paging_ready": {
+    getHidden: () => true,
+    getValue: () => true,
   },
   "pivot.show_row_totals": {
     getSection: () => t`Columns`,
