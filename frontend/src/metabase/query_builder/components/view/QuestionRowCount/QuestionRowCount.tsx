@@ -67,13 +67,20 @@ function mapStateToProps(state: State) {
     isResultDirty: getIsResultDirty(state),
     isPagedFromDatabase:
       isTruncated(result) &&
-      isCustomVizDisplay(question?.display()) &&
-      // computing the settings needs the plugin to have loaded
-      visualizations.has(question.display()) &&
-      isAibiServerPaged(
-        getVisualizationSettings(state),
-        result?.data?.rows_truncated,
-      ),
+      // AIBI fork: Metabase's own table pages from the database too
+      (question?.display() === "table"
+        ? isAibiServerPaged(
+            getVisualizationSettings(state),
+            result?.data?.rows_truncated,
+            "table",
+          )
+        : isCustomVizDisplay(question?.display()) &&
+          // computing the settings needs the plugin to have loaded
+          visualizations.has(question.display()) &&
+          isAibiServerPaged(
+            getVisualizationSettings(state),
+            result?.data?.rows_truncated,
+          )),
   };
 }
 

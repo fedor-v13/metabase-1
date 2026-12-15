@@ -29,7 +29,7 @@ import type {
 import { AddColumnButton } from "../AddColumnButton/AddColumnButton";
 import { DataGridHeader } from "../DataGridHeader/DataGridHeader";
 import { DataGridRow } from "../DataGridRow/DataGridRow";
-import { Footer } from "../Footer/Footer";
+import { Footer, type ServerPagination } from "../Footer/Footer";
 
 import S from "./DataGrid.module.css";
 import type { DataGridStylesProps } from "./types";
@@ -43,6 +43,8 @@ export interface DataGridProps<TData>
   theme?: DataGridTheme;
   zoomedRowIndex?: number;
   tableFooterExtraButtons?: React.ReactNode;
+  /** AIBI fork: the rows are one page from the database. */
+  serverPagination?: ServerPagination;
 }
 
 export const DataGrid = function DataGrid<TData>({
@@ -70,6 +72,7 @@ export const DataGrid = function DataGrid<TData>({
   onWheel,
   tableFooterExtraButtons,
   rowsTruncated,
+  serverPagination,
   onAddColumnClick,
   onHeaderCellClick,
   isColumnReorderingDisabled,
@@ -328,6 +331,7 @@ export const DataGrid = function DataGrid<TData>({
             enablePagination={enablePagination}
             showRowsCount={showRowsCount}
             rowsTruncated={rowsTruncated}
+            serverPagination={serverPagination}
             style={styles?.footer}
             className={classNames?.footer}
             tableFooterExtraButtons={tableFooterExtraButtons}

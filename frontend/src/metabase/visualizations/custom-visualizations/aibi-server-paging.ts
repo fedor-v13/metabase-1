@@ -123,21 +123,24 @@ const findPrefix = (
 /**
  * How the plugin wants its rows paged, and at what page size, or `null` when
  * it has no say in it. The mode comes from the setting whose key ends in
- * `.pagination_mode`, the rest from keys with the same prefix.
+ * `.pagination_mode`, the rest from keys with the same prefix. `onlyPrefix`
+ * (AIBI fork, for Metabase's own visualizations such as `table`) reads only
+ * keys with that prefix.
  */
 export function readAibiPagingSettings(
   settings: Record<string, unknown> | null | undefined,
+  onlyPrefix?: string,
 ): { mode: AibiPagingMode; ready: boolean; pageSize: number } | null {
   if (!settings) {
     return null;
   }
-  const modePrefix = findPrefix(settings, MODE_KEY);
-  const legacyPrefix = findPrefix(
-    settings,
-    LEGACY_KEY,
-    (value) => value === true,
-  );
-  const prefix = modePrefix ?? legacyPrefix;
+  const prefix =
+    onlyPrefix !== undefined
+      ? `${onlyPrefix}${MODE_KEY}` in settings
+        ? onlyPrefix
+        : undefined
+      : (findPrefix(settings, MODE_KEY) ??
+        findPrefix(settings, LEGACY_KEY, (value) => value === true));
   if (prefix === undefined) {
     return null;
   }
@@ -162,8 +165,9 @@ export function readAibiPagingSettings(
 export function isAibiServerPaged(
   settings: Record<string, unknown> | null | undefined,
   rowsTruncated: unknown,
+  onlyPrefix?: string,
 ): boolean {
-  const paging = readAibiPagingSettings(settings);
+  const paging = readAibiPagingSettings(settings, onlyPrefix);
   if (!paging) {
     return false;
   }
@@ -659,6 +663,7 @@ export function useAibiServerPaging({
   embedToken,
   publicUuid,
   questionParameters,
+  settingsPrefix,
 }: {
   settings: Record<string, unknown>;
   series: Series;
@@ -668,6 +673,8 @@ export function useAibiServerPaging({
   embedToken: string | null;
   publicUuid: string | null;
   questionParameters?: string;
+  /** Read only the paging settings with this prefix, see [[readAibiPagingSettings]]. */
+  settingsPrefix?: string;
 }): {
   series: Series;
   pagination: AibiPagination;
@@ -680,9 +687,10 @@ export function useAibiServerPaging({
   const isPaged =
     // a visualizer card's rows come from several results
     !first?.columnValuesMapping &&
-    isAibiServerPaged(settings, first?.data?.rows_truncated);
+    isAibiServerPaged(settings, first?.data?.rows_truncated, settingsPrefix);
   const pageSize =
-    readAibiPagingSettings(settings)?.pageSize ?? AIBI_DEFAULT_PAGE_SIZE;
+    readAibiPagingSettings(settings, settingsPrefix)?.pageSize ??
+    AIBI_DEFAULT_PAGE_SIZE;
   const parameterValues = useSelector(
     (state) => state.dashboard?.parameterValues,
   );

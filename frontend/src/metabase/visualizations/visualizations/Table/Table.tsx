@@ -107,6 +107,71 @@ export class Table extends Component<TableProps, TableState> {
       dashboard: true,
       getDefault: () => false,
     },
+    // AIBI fork: a result cut off at the row limit is paged from the database,
+    // with sort and row count over all of it. See `useAibiServerPaging`.
+    "table.pagination_mode": {
+      getSection: () => t`Columns`,
+      get title() {
+        return t`Page from the database`;
+      },
+      widget: "select",
+      dashboard: true,
+      getProps: () => ({
+        options: [
+          {
+            get name() {
+              return t`Automatically, above the row limit`;
+            },
+            value: "auto",
+          },
+          {
+            get name() {
+              return t`Always`;
+            },
+            value: "server",
+          },
+          {
+            get name() {
+              return t`Never`;
+            },
+            value: "off",
+          },
+        ],
+      }),
+      getDefault: () => "auto",
+      isValid: (_series: Series, settings: VisualizationSettings) =>
+        ["auto", "server", "off"].includes(
+          settings["table.pagination_mode"] as string,
+        ),
+      getHidden: (series: Series, settings: ComputedVisualizationSettings) =>
+        _isPivoted(series, settings),
+      readDependencies: ["table.pivot"],
+    },
+    "table.page_size": {
+      getSection: () => t`Columns`,
+      get title() {
+        return t`Rows per page from the database`;
+      },
+      widget: ChartSettingNumberInput,
+      dashboard: true,
+      default: 100,
+      isValid: (_series: Series, settings: VisualizationSettings) => {
+        const size = Number(settings["table.page_size"]);
+        return Number.isInteger(size) && size >= 10 && size <= 2000;
+      },
+      getHidden: (series: Series, settings: ComputedVisualizationSettings) =>
+        settings["table.pagination_mode"] === "off" ||
+        _isPivoted(series, settings),
+      readDependencies: ["table.pagination_mode", "table.pivot"],
+      getProps: () => ({ min: 10, max: 2000 }),
+    },
+    // Rows of a pivoted table can't be paged: its columns come from the rows.
+    "table.server_paging_ready": {
+      getHidden: () => true,
+      getValue: (series: Series, settings: ComputedVisualizationSettings) =>
+        !_isPivoted(series, settings),
+      readDependencies: ["table.pivot"],
+    },
     "table.row_index": {
       getSection: () => t`Display`,
       get title() {

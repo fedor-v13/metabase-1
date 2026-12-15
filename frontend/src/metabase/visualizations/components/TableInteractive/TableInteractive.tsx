@@ -44,10 +44,12 @@ import type {
   RowIdColumnOptions,
 } from "metabase/data-grid/types";
 import { withMantineTheme } from "metabase/hoc/MantineTheme";
+import { useEmbeddingEntityContext } from "metabase/embedding/context";
 import { useDispatch } from "metabase/redux";
 import { setUIControls } from "metabase/redux/query-builder";
 import { Flex, type MantineTheme } from "metabase/ui";
 import { getScrollBarSize } from "metabase/utils/dom";
+import { useAibiServerPaging } from "metabase/visualizations/custom-visualizations/aibi-server-paging";
 import { formatValue } from "metabase/visualizations/lib/formatting";
 import {
   getTableCellClickedObject,
@@ -78,6 +80,7 @@ import {
 } from "./cells/HeaderCellWithColumnInfo";
 import { MiniBarCell } from "./cells/MiniBarCell";
 import { useResetWidthsOnColumnsChange } from "./hooks/use-reset-widths-on-columns-change";
+import { getAibiPageData } from "./utils/get-aibi-page-data";
 import { getInfoPopoversDisabled } from "./utils/get-info-popovers-disabled";
 import { tableThemeToDataGridTheme } from "./utils/table-theme-to-data-grid-theme";
 
@@ -146,11 +149,15 @@ const getColumnSizing = (
   }, {});
 };
 
+const EMPTY_SORTING: SortingState = [];
+
 export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   {
     className,
-    data,
+    data: resultData,
     series,
+    dashboard,
+    dashcard,
     height,
     settings,
     width,
@@ -188,6 +195,42 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   const [sorting, setSorting] = useState<SortingState>([]);
 
   const tc = useTranslateContent();
+
+  // AIBI fork: a result cut off at the row limit is paged from the database:
+  // `data` is then one page, and sorting it goes to the database too.
+  const { token, uuid, queryParameters } = useEmbeddingEntityContext();
+  const aibiPaging = useAibiServerPaging({
+    settings: settings as Record<string, unknown>,
+    series,
+    card: series?.[0]?.card,
+    dashboard,
+    dashcard,
+    embedToken: token ?? null,
+    publicUuid: uuid ?? null,
+    questionParameters: queryParameters,
+    settingsPrefix: "table",
+  });
+  const pagedSeries = aibiPaging?.series;
+  const pageData = useMemo(
+    () =>
+      pagedSeries && !isPivoted
+        ? getAibiPageData(resultData, series, pagedSeries)
+        : null,
+    [pagedSeries, isPivoted, resultData, series],
+  );
+  const serverPaging = pageData ? aibiPaging : null;
+  const data = pageData ?? resultData;
+  const onRequestSort = serverPaging?.onRequestSort;
+  useEffect(() => {
+    if (onRequestSort && isClientSideSortingEnabled) {
+      onRequestSort(
+        sorting.map(({ id, desc }) => ({
+          name: id,
+          dir: desc ? ("desc" as const) : ("asc" as const),
+        })),
+      );
+    }
+  }, [onRequestSort, sorting, isClientSideSortingEnabled]);
 
   const { rows, cols } = data;
 
@@ -690,7 +733,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   }, [tableTheme.cell.textColor]);
 
   const pageSize: number | undefined = useMemo(() => {
-    if (settings["table.pagination"]) {
+    if (settings["table.pagination"] && !serverPaging) {
       const availableSpaceForRows = Math.max(
         height - (HEADER_HEIGHT + FOOTER_HEIGHT + getScrollBarSize()),
         0,
@@ -703,7 +746,7 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       return heightBasedPageSize > 0 ? heightBasedPageSize : undefined;
     }
     return undefined;
-  }, [height, settings]);
+  }, [height, settings, serverPaging]);
 
   const minGridWidth = useMemo(() => {
     return isDashcardViewTable || isEmbeddingSdk ? width : undefined;
@@ -729,7 +772,8 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   const tableProps = useDataGridInstance({
     data: rows,
     rowId,
-    sorting,
+    // the rows of a page arrive sorted
+    sorting: serverPaging ? EMPTY_SORTING : sorting,
     columnOrder,
     columnSizingMap,
     pinnedLeftColumnsCount,
@@ -830,6 +874,20 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
           onHeaderCellClick={handleHeaderCellClick}
           onWheel={handleWheel}
           tableFooterExtraButtons={tableFooterExtraButtons}
+          serverPagination={
+            serverPaging
+              ? {
+                  page: serverPaging.pagination.page,
+                  pageSize: serverPaging.pagination.pageSize,
+                  rowsOnPage: rows.length,
+                  total: serverPaging.pagination.total,
+                  hasMore: serverPaging.pagination.hasMore,
+                  loading: serverPaging.pagination.loading,
+                  error: serverPaging.pagination.error,
+                  onRequestPage: serverPaging.onRequestPage,
+                }
+              : undefined
+          }
         />
       </div>
     </TableInteractiveContextProvider>
