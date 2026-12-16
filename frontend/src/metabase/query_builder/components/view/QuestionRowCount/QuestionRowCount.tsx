@@ -69,7 +69,9 @@ function mapStateToProps(state: State) {
       isTruncated(result) &&
       // AIBI fork: Metabase's own table pages from the database too
       (question?.display() === "table"
-        ? isAibiServerPaged(
+        ? // computing the settings needs the table to be registered
+          visualizations.has("table") &&
+          isAibiServerPaged(
             getVisualizationSettings(state),
             result?.data?.rows_truncated,
             "table",

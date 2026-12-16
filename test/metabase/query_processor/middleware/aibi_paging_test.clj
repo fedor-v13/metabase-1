@@ -182,7 +182,8 @@
         (is (= [] (run query {:page 11, :items 10})))))))
 
 (deftest native-pages-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :nested-queries)
+  ;; SQL Server refuses an ORDER BY in a subselect: that SQL can't be paged there (see `unpageable-sql-test`)
+  (mt/test-drivers (disj (mt/normal-drivers-with-feature :nested-queries) :sqlserver)
     (testing "a native question is paged through a subselect"
       (let [query (mt/native-query {:query (str "SELECT " (mt/format-name "id") " FROM " (mt/format-name "venues")
                                                 " ORDER BY " (mt/format-name "id"))})]

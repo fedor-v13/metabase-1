@@ -557,7 +557,9 @@
   "The values of breakout `b0` on page `page`, in the table's order of them; rows without one go last."
   [query b0 {:keys [page items]} pivot-opts]
   (let [key-query (-> (aibi-key-query query b0)
-                      (update :middleware dissoc :userland-query? :add-default-userland-constraints?))
+                      (update :middleware dissoc :userland-query? :add-default-userland-constraints?)
+                      ;; not a userland run: no query hash, so no `:executed-by` either
+                      (m/update-existing :info dissoc :executed-by))
         key-name  (aibi-key-name key-query)
         dir       (if (= :descending (get-in pivot-opts [:column-sort-order b0])) :desc :asc)
         ;; The outer run may be streaming to the client; don't let this one end that stream.
@@ -621,7 +623,8 @@
                            lib/prepare-after-deserialization)
            ;; AIBI fork: paging is the whole pivot table's, never one subquery's
            aibi-paging (not-empty (get-in query [:middleware :aibi-paging]))
-           query       (update query :middleware dissoc :aibi-paging)
+           ;; (`:middleware` may not be there, and must not become `nil`)
+           query       (m/update-existing query :middleware dissoc :aibi-paging)
            rff         (or rff qp.reducible/default-rff)
            pivot-opts  (or
                         (pivot-options query (get query :viz-settings))

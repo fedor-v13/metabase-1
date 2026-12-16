@@ -5,11 +5,9 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.aibi-pivot-paging-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [metabase.embedding-rest.api.embed-test :as embed-test]
    [metabase.query-processor.pivot :as qp.pivot]
    [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
-   [metabase.test :as mt]
-   [metabase.util.json :as json]))
+   [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
@@ -118,15 +116,20 @@
           (is (= (sorted-rows (expected-page full 0 0 2 [nil]))
                  (sorted-rows (mt/rows (run query {:page 2, :items 1}))))))))))
 
+(defn- error-type
+  "The `:type` of `e` or of the first of its causes that has one."
+  [^Throwable e]
+  (some (comp :type ex-data) (take-while some? (iterate #(.getCause ^Throwable %) e))))
+
 (deftest unsupported-test
   (mt/dataset test-data
     (testing "a pivot table without rows can't be paged"
       (is (= :aibi-paging-unsupported
              (try
                (run (assoc (qp.pivot.test-util/pivot-query) :pivot-rows [] :pivot-cols [0 1 2]) {:page 1, :items 2})
-               nil
-               (catch clojure.lang.ExceptionInfo e
-                 (:type (ex-data e)))))))))
+               ::no-error
+               (catch Throwable e
+                 (error-type e))))))))
 
 (deftest card-query-endpoint-test
   (testing "POST /api/card/:id/query pages a pivot card by its outermost row group"
@@ -140,23 +143,28 @@
           (is (= (sorted-rows (expected-page full 1 1 3 ["Affiliate" "Facebook"]))
                  (sorted-rows (rows {:aibi_paging {:page 1, :items 2}})))))))))
 
-(deftest embedded-card-locked-parameter-test
-  (testing "a locked parameter of an embedded pivot card applies to the page and the count"
+(deftest dashboard-filter-test
+  (testing "a dashboard filter on a pivot dashcard applies to the page and to the count"
     (mt/dataset test-data
-      (embed-test/with-embedding-enabled-and-new-secret-key!
-        (mt/with-temp [:model/Card card (assoc (qp.pivot.test-util/pivot-card)
-                                               :display          :pivot
-                                               :enable_embedding true
-                                               :embedding_params {:category "locked"}
-                                               :parameters       [{:id     "category"
-                                                                   :slug   "category"
-                                                                   :name   "Category"
-                                                                   :type   "category"
-                                                                   :target [:dimension (mt/$ids orders $product_id->products.category)]}])]
-          (let [url  (embed-test/card-query-url card "" {:params {:category "Gizmo"}})
-                rows (fn [paging]
-                       (mt/rows (mt/client :get 202 url :aibi_paging (json/encode paging))))
+      (let [target [:dimension (mt/$ids orders $product_id->products.category)]]
+        (mt/with-temp [:model/Dashboard {dashboard-id :id} {:parameters [{:id   "cat"
+                                                                          :slug "category"
+                                                                          :name "Category"
+                                                                          :type "category"}]}
+                       :model/Card {card-id :id} (assoc (qp.pivot.test-util/pivot-card) :display :pivot)
+                       :model/DashboardCard {dashcard-id :id} {:dashboard_id       dashboard-id
+                                                               :card_id            card-id
+                                                               :parameter_mappings [{:parameter_id "cat"
+                                                                                     :card_id      card-id
+                                                                                     :target       target}]}]
+          (let [rows (fn [paging]
+                       (mt/rows (mt/user-http-request
+                                 :crowberto :post 202
+                                 (format "dashboard/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id)
+                                 {:parameters  [{:id "cat", :type "category", :value ["Gizmo"], :target target}]
+                                  :aibi_paging paging})))
                 page (rows {:page 1, :items 5})]
             (is (= [[5]] (map (partial mapv long) (rows {:count true}))))
             (is (seq page))
+            ;; [state source category pivot-grouping count sum]
             (is (= #{"Gizmo" nil} (set (map #(nth % 2) page))))))))))
