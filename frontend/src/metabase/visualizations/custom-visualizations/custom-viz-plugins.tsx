@@ -6,7 +6,13 @@ import type {
   ClickObject as CustomVizClickObject,
   HoverObject as CustomVizHoverObject,
 } from "custom-viz";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { t } from "ttag";
 
 import {
@@ -64,6 +70,38 @@ const failedPluginHashes = new Map<
 const loadStartedSeqByPluginId = new Map<CustomVizPluginId, number>();
 const loadAppliedSeqByPluginId = new Map<CustomVizPluginId, number>();
 
+// The load in progress for each plugin, so every card that shows the same
+// plugin waits on one fetch, one sandbox and one evaluation of the bundle,
+// instead of each card starting its own and all but the last being thrown away.
+const inflightLoads = new Map<
+  CustomVizPluginId,
+  { key: string; promise: Promise<string | null> }
+>();
+
+// Bumped whenever a plugin is registered, fails or is dropped. Every
+// `useAutoLoadCustomVizPlugin` subscribes, so a card re-checks whether its
+// plugin is ready whichever card's load finished it. Without this, a card
+// whose own load call returned before the plugin was registered was never
+// told, and kept its loading placeholder for good.
+let pluginStateVersion = 0;
+const pluginStateListeners = new Set<() => void>();
+
+function notifyPluginStateChanged() {
+  pluginStateVersion += 1;
+  pluginStateListeners.forEach((listener) => listener());
+}
+
+export function subscribeToCustomVizPluginState(listener: () => void) {
+  pluginStateListeners.add(listener);
+  return () => {
+    pluginStateListeners.delete(listener);
+  };
+}
+
+export function getCustomVizPluginStateVersion() {
+  return pluginStateVersion;
+}
+
 /**
  * Remove a previously-loaded custom-viz display from the global
  * visualizations registry and drop its load/failure cache entries, so a
@@ -81,8 +119,12 @@ export function unregisterCustomVizDisplay(display: VisualizationDisplay) {
         failedPluginHashes.delete(id);
         loadStartedSeqByPluginId.delete(id);
         loadAppliedSeqByPluginId.delete(id);
+        inflightLoads.delete(id);
       }
     }
+    // `useAutoLoadCustomVizPlugin` calls this during render; telling other
+    // components synchronously would update them mid-render.
+    queueMicrotask(notifyPluginStateChanged);
   }
 }
 
@@ -201,6 +243,13 @@ export function useAutoLoadCustomVizPlugin(
   const [sendToast] = useToast();
   const [loading, setLoadingState] = useState(false);
   const loadingRef = useRef<string | null>(null);
+  // Re-render when any plugin is registered or fails, not only when this
+  // card's own load call returns: `isReady` below reads module-level maps.
+  useSyncExternalStore(
+    subscribeToCustomVizPluginState,
+    getCustomVizPluginStateVersion,
+    getCustomVizPluginStateVersion,
+  );
 
   const loadingCountRef = useRef(0);
   const setLoading = useCallback((isLoading: boolean) => {
@@ -330,22 +379,47 @@ class BundleFetchError extends Error {
  * Dynamically load a custom viz plugin bundle, call its factory,
  * decompose the returned definition, and register it as a Metabase
  * visualization. Returns the registered identifier (CardDisplayType).
+ *
+ * Calls for the same plugin and bundle while a load is in progress share it:
+ * a dashboard with six cards of one plugin downloads, sandboxes and evaluates
+ * the bundle once. A dev-server plugin or a cache-busting reload always starts
+ * its own load, and the latest of those wins.
  */
-export async function loadCustomVizPlugin(
+export function loadCustomVizPlugin(
   plugin: CustomVizPluginRuntime,
   options: LoadCustomVizPluginOptions = {},
 ): Promise<string | null> {
-  const { cacheBustSuffix, onInfo, sandboxMode = "hosted" } = options;
+  const { cacheBustSuffix, sandboxMode = "hosted" } = options;
   const existing = loadedPlugins.get(plugin.id);
   const currentHash = plugin.bundle_hash ?? null;
-  if (
-    existing &&
-    existing.hash === currentHash &&
-    !plugin.dev_bundle_url &&
-    !cacheBustSuffix
-  ) {
-    return existing.identifier;
+  const shareable = !plugin.dev_bundle_url && !cacheBustSuffix;
+  if (shareable && existing && existing.hash === currentHash) {
+    return Promise.resolve(existing.identifier);
   }
+  if (!shareable) {
+    return runCustomVizPluginLoad(plugin, options);
+  }
+
+  const key = `${currentHash ?? ""}|${sandboxMode}`;
+  const inflight = inflightLoads.get(plugin.id);
+  if (inflight && inflight.key === key) {
+    return inflight.promise;
+  }
+  const promise = runCustomVizPluginLoad(plugin, options).finally(() => {
+    if (inflightLoads.get(plugin.id)?.promise === promise) {
+      inflightLoads.delete(plugin.id);
+    }
+  });
+  inflightLoads.set(plugin.id, { key, promise });
+  return promise;
+}
+
+async function runCustomVizPluginLoad(
+  plugin: CustomVizPluginRuntime,
+  options: LoadCustomVizPluginOptions,
+): Promise<string | null> {
+  const { cacheBustSuffix, onInfo, sandboxMode = "hosted" } = options;
+  const currentHash = plugin.bundle_hash ?? null;
 
   ensureVizApi();
 
@@ -365,7 +439,12 @@ export async function loadCustomVizPlugin(
         method: "GET",
         url: plugin.bundle_url,
         params,
-        cache: "no-store",
+        // A hashed bundle never changes (the server marks it immutable), so the
+        // browser may keep it. Dev-server and cache-busting loads must not.
+        cache:
+          currentHash && !cacheBustSuffix && !plugin.dev_bundle_url
+            ? "default"
+            : "no-store",
       });
       if (!res.ok) {
         throw new BundleFetchError(res.status);
@@ -465,6 +544,7 @@ export async function loadCustomVizPlugin(
     });
     loadAppliedSeqByPluginId.set(plugin.id, loadSeq);
     failedPluginHashes.delete(plugin.id);
+    notifyPluginStateChanged();
 
     return identifier;
   } catch (error) {
@@ -482,6 +562,7 @@ export async function loadCustomVizPlugin(
       );
     }
     failedPluginHashes.set(plugin.id, currentHash);
+    notifyPluginStateChanged();
     return null;
   }
 }
