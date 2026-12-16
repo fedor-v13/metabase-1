@@ -4,6 +4,7 @@ import _ from "underscore";
 import { DEFAULT_METABASE_COMPONENT_THEME } from "metabase/embedding-sdk/theme";
 import { sumArray } from "metabase/utils/arrays";
 import { measureText } from "metabase/utils/measure-text";
+import { isAibiServerPaged } from "metabase/visualizations/custom-visualizations/aibi-server-paging";
 import { isPivotGroupColumn } from "metabase/visualizations/lib/data_grid";
 import type NativeQuery from "metabase-lib/v1/queries/NativeQuery";
 import { migratePivotColumnSplitSetting } from "metabase-lib/v1/queries/utils/pivot";
@@ -239,7 +240,11 @@ export function checkRenderable(
   if (!databaseSupportsPivotTables(query)) {
     throw new Error(t`This database does not support pivot tables.`);
   }
-  if (data.pivot_rows_truncated != null) {
+  if (
+    data.pivot_rows_truncated != null &&
+    // AIBI fork: paged from the database by its outermost row group instead
+    !isAibiServerPaged(settings, data.pivot_rows_truncated, "pivot_table")
+  ) {
     throw new Error(
       t`Too many rows for a pivot table. Please add a filter or remove breakouts to reduce the number of rows.`,
     );

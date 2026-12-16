@@ -248,7 +248,9 @@
   (let [info {:executed-by api/*current-user-id*
               :context     :ad-hoc}]
     (qp.streaming/streaming-response [rff :api]
-      (qp.pivot/run-pivot-query (assoc (update query :middleware select-keys [:js-int-to-string? :ignore-cached-results?])
+      ;; AIBI fork: `:aibi-paging` pages the pivot table by its outermost row group, see `qp.pivot`.
+      (qp.pivot/run-pivot-query (assoc (update query :middleware select-keys [:js-int-to-string? :ignore-cached-results?
+                                                                              :aibi-paging])
                                        :constraints (qp.constraints/default-query-constraints)
                                        :info        info)
                                 rff)

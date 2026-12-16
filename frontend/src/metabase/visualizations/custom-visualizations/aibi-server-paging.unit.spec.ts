@@ -522,3 +522,57 @@ describe("aibiHasMore", () => {
     expect(aibiHasMore(1, 100, 40, null)).toBe(false);
   });
 });
+
+describe("Metabase's own table and pivot table (AIBI fork)", () => {
+  it("reads only the settings of the prefix it is given", () => {
+    const settings = {
+      "aibi_table.pagination_mode": "server",
+      "table.pagination_mode": "off",
+      "table.server_paging_ready": true,
+    };
+    expect(readAibiPagingSettings(settings, "table")?.mode).toBe("off");
+    expect(readAibiPagingSettings(settings, "pivot_table")).toBeNull();
+    expect(isAibiServerPaged(settings, 10000, "table")).toBe(false);
+    expect(
+      isAibiServerPaged(
+        { "table.pagination_mode": "auto", "table.server_paging_ready": true },
+        2000,
+        "table",
+      ),
+    ).toBe(true);
+  });
+
+  it("runs an unsaved pivot table's pages on the pivot endpoint", () => {
+    const request = buildAibiPageRequest(
+      {
+        kind: "adhoc",
+        datasetQuery: { database: 1 },
+        parameters: undefined,
+        pivotOptions: { pivot_rows: [0], pivot_cols: [1] },
+      },
+      { page: 2, items: 100 },
+    );
+    expect(request).toEqual({
+      method: "POST",
+      url: "/api/dataset/pivot",
+      body: {
+        database: 1,
+        pivot_rows: [0],
+        pivot_cols: [1],
+        middleware: { "aibi-paging": { page: 2, items: 100 } },
+      },
+    });
+  });
+
+  it("reads how many groups a pivot table's page holds", () => {
+    expect(
+      readAibiResponse({
+        data: {
+          rows: [],
+          cols: [],
+          aibi_pivot_page: { page: 1, items: 100, groups: 37, hasMore: false },
+        },
+      }),
+    ).toMatchObject({ pivotPage: { groups: 37, hasMore: false } });
+  });
+});
